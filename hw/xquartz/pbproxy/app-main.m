@@ -10,12 +10,10 @@
 #include <unistd.h> /*for getpid*/
 #include <Cocoa/Cocoa.h>
 
-BOOL prefs_reload = NO;
-
 static void signal_handler (int sig) {
     switch(sig) {
         case SIGHUP:
-            prefs_reload = YES;
+            xpbproxy_prefs_reload = YES;
             break;
         default:
             _exit(EXIT_SUCCESS);
@@ -23,11 +21,13 @@ static void signal_handler (int sig) {
 }
 
 int main (int argc, const char *argv[]) {
-#ifdef TEST
+#ifdef DEBUG
     printf("pid: %u\n", getpid());
 #endif
 
-    if(!x_init())
+    xpbproxy_is_standalone = YES;
+    
+    if(!xpbproxy_init())
         return EXIT_FAILURE;
     
     signal (SIGINT, signal_handler);
