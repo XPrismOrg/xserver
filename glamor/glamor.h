@@ -38,3 +38,4 @@
 #endif /* GLAMOR_H */
 
 Bool glamor_init(ScreenPtr screen);
+void glamor_fini(ScreenPtr screen);
