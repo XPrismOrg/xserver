@@ -15,118 +15,123 @@ glamor_get_drawable_deltas(DrawablePtr drawable, PixmapPtr pixmap,
 			   int *x, int *y)
 {
 #ifdef COMPOSITE
-  if (drawable->type == DRAWABLE_WINDOW) {
-    *x = -pixmap->screen_x;
-    *y = -pixmap->screen_y;
-    return;
-  }
+	if (drawable->type == DRAWABLE_WINDOW) {
+		*x = -pixmap->screen_x;
+		*y = -pixmap->screen_y;
+		return;
+	}
 #endif
 
-  *x = 0;
-  *y = 0;
+	*x = 0;
+	*y = 0;
 }
 
 
-static void 
-_glamor_pixmap_validate_filling(glamor_screen_private *glamor_priv, 
-				 glamor_pixmap_private *pixmap_priv)
+static void
+_glamor_pixmap_validate_filling(glamor_screen_private * glamor_priv,
+				glamor_pixmap_private * pixmap_priv)
 {
-    glamor_gl_dispatch *dispatch = &glamor_priv->dispatch;
-    GLfloat vertices[8];
-    dispatch->glVertexAttribPointer(GLAMOR_VERTEX_POS, 2, GL_FLOAT, GL_FALSE,
-                          2 * sizeof(float), vertices);
-    dispatch->glEnableVertexAttribArray(GLAMOR_VERTEX_POS);
-    dispatch->glUseProgram(glamor_priv->solid_prog);
-    dispatch->glUniform4fv(glamor_priv->solid_color_uniform_location, 
-      1, pixmap_priv->pending_op.fill.color4fv);
-    vertices[0] = -1;
-    vertices[1] = -1;
-    vertices[2] = 1;
-    vertices[3] = -1;
-    vertices[4] = 1;
-    vertices[5] = 1;
-    vertices[6] = -1;
-    vertices[7] = 1;
-    dispatch->glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
-    dispatch->glDisableVertexAttribArray(GLAMOR_VERTEX_POS);
-    dispatch->glUseProgram(0);
-    pixmap_priv->pending_op.type = GLAMOR_PENDING_NONE;
+	glamor_gl_dispatch *dispatch = &glamor_priv->dispatch;
+	GLfloat vertices[8];
+	dispatch->glVertexAttribPointer(GLAMOR_VERTEX_POS, 2, GL_FLOAT,
+					GL_FALSE, 2 * sizeof(float),
+					vertices);
+	dispatch->glEnableVertexAttribArray(GLAMOR_VERTEX_POS);
+	dispatch->glUseProgram(glamor_priv->solid_prog);
+	dispatch->glUniform4fv(glamor_priv->solid_color_uniform_location,
+			       1, pixmap_priv->pending_op.fill.color4fv);
+	vertices[0] = -1;
+	vertices[1] = -1;
+	vertices[2] = 1;
+	vertices[3] = -1;
+	vertices[4] = 1;
+	vertices[5] = 1;
+	vertices[6] = -1;
+	vertices[7] = 1;
+	dispatch->glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+	dispatch->glDisableVertexAttribArray(GLAMOR_VERTEX_POS);
+	dispatch->glUseProgram(0);
+	pixmap_priv->pending_op.type = GLAMOR_PENDING_NONE;
 }
 
 
 glamor_pixmap_validate_function_t pixmap_validate_funcs[] = {
-  NULL,
-  _glamor_pixmap_validate_filling
+	NULL,
+	_glamor_pixmap_validate_filling
 };
 
 void
 glamor_pixmap_init(ScreenPtr screen)
 {
-  glamor_screen_private *glamor_priv = glamor_get_screen_private(screen);
-  glamor_priv->pixmap_validate_funcs = pixmap_validate_funcs;
+	glamor_screen_private *glamor_priv =
+	    glamor_get_screen_private(screen);
+	glamor_priv->pixmap_validate_funcs = pixmap_validate_funcs;
 }
 
 void
 glamor_validate_pixmap(PixmapPtr pixmap)
 {
-  glamor_pixmap_validate_function_t validate_op;
-  glamor_screen_private *glamor_priv =
-    glamor_get_screen_private(pixmap->drawable.pScreen);
-  glamor_pixmap_private *pixmap_priv = 
-    glamor_get_pixmap_private(pixmap);
+	glamor_pixmap_validate_function_t validate_op;
+	glamor_screen_private *glamor_priv =
+	    glamor_get_screen_private(pixmap->drawable.pScreen);
+	glamor_pixmap_private *pixmap_priv =
+	    glamor_get_pixmap_private(pixmap);
 
-  validate_op = glamor_priv->pixmap_validate_funcs[pixmap_priv->pending_op.type];
-  if (validate_op) { 
-    (*validate_op)(glamor_priv, pixmap_priv);
-  }
+	validate_op =
+	    glamor_priv->pixmap_validate_funcs[pixmap_priv->
+					       pending_op.type];
+	if (validate_op) {
+		(*validate_op) (glamor_priv, pixmap_priv);
+	}
 }
 
 void
-glamor_set_destination_pixmap_priv_nc(glamor_pixmap_private *pixmap_priv)
+glamor_set_destination_pixmap_priv_nc(glamor_pixmap_private * pixmap_priv)
 {
-  glamor_gl_dispatch *dispatch = &pixmap_priv->glamor_priv->dispatch;
-  dispatch->glBindFramebuffer(GL_FRAMEBUFFER, pixmap_priv->fb);
+	glamor_gl_dispatch *dispatch = &pixmap_priv->glamor_priv->dispatch;
+	dispatch->glBindFramebuffer(GL_FRAMEBUFFER, pixmap_priv->fb);
 #ifndef GLAMOR_GLES2
-  dispatch->glMatrixMode(GL_PROJECTION);
-  dispatch->glLoadIdentity();
-  dispatch->glMatrixMode(GL_MODELVIEW);
-  dispatch->glLoadIdentity();                                        
+	dispatch->glMatrixMode(GL_PROJECTION);
+	dispatch->glLoadIdentity();
+	dispatch->glMatrixMode(GL_MODELVIEW);
+	dispatch->glLoadIdentity();
 #endif
-  dispatch->glViewport(0, 0,
-	     pixmap_priv->container->drawable.width,
-	     pixmap_priv->container->drawable.height);
+	dispatch->glViewport(0, 0,
+			     pixmap_priv->container->drawable.width,
+			     pixmap_priv->container->drawable.height);
 
 }
 
 int
-glamor_set_destination_pixmap_priv(glamor_pixmap_private *pixmap_priv)
+glamor_set_destination_pixmap_priv(glamor_pixmap_private * pixmap_priv)
 {
-  if (!GLAMOR_PIXMAP_PRIV_HAS_FBO(pixmap_priv))
-    return -1;
+	if (!GLAMOR_PIXMAP_PRIV_HAS_FBO(pixmap_priv))
+		return -1;
 
-  glamor_set_destination_pixmap_priv_nc(pixmap_priv);
-  return 0;
+	glamor_set_destination_pixmap_priv_nc(pixmap_priv);
+	return 0;
 }
 
 int
 glamor_set_destination_pixmap(PixmapPtr pixmap)
 {
-  int err;
-  glamor_pixmap_private *pixmap_priv = glamor_get_pixmap_private(pixmap);
+	int err;
+	glamor_pixmap_private *pixmap_priv =
+	    glamor_get_pixmap_private(pixmap);
 
-  err = glamor_set_destination_pixmap_priv(pixmap_priv);
-  return err;
+	err = glamor_set_destination_pixmap_priv(pixmap_priv);
+	return err;
 }
 
 Bool
 glamor_set_planemask(PixmapPtr pixmap, unsigned long planemask)
 {
-  if (glamor_pm_is_solid(&pixmap->drawable, planemask)) {
-    return GL_TRUE;
-  }
+	if (glamor_pm_is_solid(&pixmap->drawable, planemask)) {
+		return GL_TRUE;
+	}
 
-  glamor_fallback("unsupported planemask %lx\n", planemask);
-  return GL_FALSE;
+	glamor_fallback("unsupported planemask %lx\n", planemask);
+	return GL_FALSE;
 }
 
 
@@ -135,63 +140,63 @@ void
 glamor_set_alu(struct glamor_gl_dispatch *dispatch, unsigned char alu)
 {
 #ifndef GLAMOR_GLES2
-  if (alu == GXcopy) {
-    dispatch->glDisable(GL_COLOR_LOGIC_OP);
-    return;
-  }
-  dispatch->glEnable(GL_COLOR_LOGIC_OP);
-  switch (alu) {
-  case GXclear:
-    dispatch->glLogicOp(GL_CLEAR);
-    break;
-  case GXand:
-    dispatch->glLogicOp(GL_AND);
-    break;
-  case GXandReverse:
-    dispatch->glLogicOp(GL_AND_REVERSE);
-    break;
-  case GXandInverted:
-    dispatch->glLogicOp(GL_AND_INVERTED);
-    break;
-  case GXnoop:
-    dispatch->glLogicOp(GL_NOOP);
-    break;
-  case GXxor:
-    dispatch->glLogicOp(GL_XOR);
-    break;
-  case GXor:
-    dispatch->glLogicOp(GL_OR);
-    break;
-  case GXnor:
-    dispatch->glLogicOp(GL_NOR);
-    break;
-  case GXequiv:
-    dispatch->glLogicOp(GL_EQUIV);
-    break;
-  case GXinvert:
-    dispatch->glLogicOp(GL_INVERT);
-    break;
-  case GXorReverse:
-    dispatch->glLogicOp(GL_OR_REVERSE);
-    break;
-  case GXcopyInverted:
-    dispatch->glLogicOp(GL_COPY_INVERTED);
-    break;
-  case GXorInverted:
-    dispatch->glLogicOp(GL_OR_INVERTED);
-    break;
-  case GXnand:
-    dispatch->glLogicOp(GL_NAND);
-    break;
-  case GXset:
-    dispatch->glLogicOp(GL_SET);
-    break;
-  default:
-    FatalError("unknown logic op\n");
-  }
+	if (alu == GXcopy) {
+		dispatch->glDisable(GL_COLOR_LOGIC_OP);
+		return;
+	}
+	dispatch->glEnable(GL_COLOR_LOGIC_OP);
+	switch (alu) {
+	case GXclear:
+		dispatch->glLogicOp(GL_CLEAR);
+		break;
+	case GXand:
+		dispatch->glLogicOp(GL_AND);
+		break;
+	case GXandReverse:
+		dispatch->glLogicOp(GL_AND_REVERSE);
+		break;
+	case GXandInverted:
+		dispatch->glLogicOp(GL_AND_INVERTED);
+		break;
+	case GXnoop:
+		dispatch->glLogicOp(GL_NOOP);
+		break;
+	case GXxor:
+		dispatch->glLogicOp(GL_XOR);
+		break;
+	case GXor:
+		dispatch->glLogicOp(GL_OR);
+		break;
+	case GXnor:
+		dispatch->glLogicOp(GL_NOR);
+		break;
+	case GXequiv:
+		dispatch->glLogicOp(GL_EQUIV);
+		break;
+	case GXinvert:
+		dispatch->glLogicOp(GL_INVERT);
+		break;
+	case GXorReverse:
+		dispatch->glLogicOp(GL_OR_REVERSE);
+		break;
+	case GXcopyInverted:
+		dispatch->glLogicOp(GL_COPY_INVERTED);
+		break;
+	case GXorInverted:
+		dispatch->glLogicOp(GL_OR_INVERTED);
+		break;
+	case GXnand:
+		dispatch->glLogicOp(GL_NAND);
+		break;
+	case GXset:
+		dispatch->glLogicOp(GL_SET);
+		break;
+	default:
+		FatalError("unknown logic op\n");
+	}
 #else
- if (alu != GXcopy)
-  ErrorF("unsupported alu %x \n", alu);
+	if (alu != GXcopy)
+		ErrorF("unsupported alu %x \n", alu);
 #endif
 }
 
@@ -203,60 +208,62 @@ glamor_set_alu(struct glamor_gl_dispatch *dispatch, unsigned char alu)
  * This texture may not be the one attached to it.
  **/
 int in_restore = 0;
-static void 
-__glamor_upload_pixmap_to_texture(PixmapPtr pixmap, GLenum format, GLenum type, GLuint tex)
+static void
+__glamor_upload_pixmap_to_texture(PixmapPtr pixmap, GLenum format,
+				  GLenum type, GLuint tex)
 {
-  glamor_pixmap_private *pixmap_priv = glamor_get_pixmap_private(pixmap);
-  glamor_screen_private *glamor_priv = glamor_get_screen_private(pixmap->drawable.pScreen);
-  glamor_gl_dispatch *dispatch = &glamor_priv->dispatch;
-  unsigned int stride, row_length;
-  void *texels;
-  GLenum iformat;
+	glamor_pixmap_private *pixmap_priv =
+	    glamor_get_pixmap_private(pixmap);
+	glamor_screen_private *glamor_priv =
+	    glamor_get_screen_private(pixmap->drawable.pScreen);
+	glamor_gl_dispatch *dispatch = &glamor_priv->dispatch;
+	unsigned int stride, row_length;
+	void *texels;
+	GLenum iformat;
 
-  switch (pixmap->drawable.depth) {
+	switch (pixmap->drawable.depth) {
 #if 0
-    case 8:
-        iformat = GL_ALPHA;
-        break;
+	case 8:
+		iformat = GL_ALPHA;
+		break;
 #endif
-    case 24:
-        iformat = GL_RGB;
-        break; 
-    default:
-        iformat = GL_RGBA;
-        break;
-    }
+	case 24:
+		iformat = GL_RGB;
+		break;
+	default:
+		iformat = GL_RGBA;
+		break;
+	}
 
-  if (glamor_priv->gl_flavor == GLAMOR_GL_ES2) {
-    iformat = format;
-  }
+	if (glamor_priv->gl_flavor == GLAMOR_GL_ES2) {
+		iformat = format;
+	}
 
-  stride = pixmap->devKind;
-  row_length = (stride * 8) / pixmap->drawable.bitsPerPixel;
+	stride = pixmap->devKind;
+	row_length = (stride * 8) / pixmap->drawable.bitsPerPixel;
 
-  dispatch->glBindTexture(GL_TEXTURE_2D, tex);
+	dispatch->glBindTexture(GL_TEXTURE_2D, tex);
 
-  if (glamor_priv->gl_flavor == GLAMOR_GL_DESKTOP) {
-    dispatch->glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    dispatch->glPixelStorei(GL_UNPACK_ROW_LENGTH, row_length);
-  } 
-  else {
-    dispatch->glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-  }
+	if (glamor_priv->gl_flavor == GLAMOR_GL_DESKTOP) {
+		dispatch->glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		dispatch->glPixelStorei(GL_UNPACK_ROW_LENGTH, row_length);
+	} else {
+		dispatch->glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	}
 
-  if (pixmap_priv->pbo && pixmap_priv->pbo_valid) {
-    texels = NULL;
-    dispatch->glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pixmap_priv->pbo);
-  }
-  else
-    texels = pixmap->devPrivate.ptr;
+	if (pixmap_priv->pbo && pixmap_priv->pbo_valid) {
+		texels = NULL;
+		dispatch->glBindBuffer(GL_PIXEL_UNPACK_BUFFER,
+				       pixmap_priv->pbo);
+	} else
+		texels = pixmap->devPrivate.ptr;
 
-  dispatch->glTexImage2D(GL_TEXTURE_2D, 
-	       0, 
-	       iformat,
-	       pixmap->drawable.width, 
-	       pixmap->drawable.height, 0,
-	       format, type, texels);
+	dispatch->glTexImage2D(GL_TEXTURE_2D,
+			       0,
+			       iformat,
+			       pixmap->drawable.width,
+			       pixmap->drawable.height, 0, format, type,
+			       texels);
 }
 
 
@@ -266,118 +273,142 @@ __glamor_upload_pixmap_to_texture(PixmapPtr pixmap, GLenum format, GLenum type, 
  * */
 
 static void
-_glamor_upload_pixmap_to_texture(PixmapPtr pixmap, GLenum format, 
-                                 GLenum type, int no_alpha, int no_revert, 
-                                 int flip)
+_glamor_upload_pixmap_to_texture(PixmapPtr pixmap, GLenum format,
+				 GLenum type, int no_alpha, int no_revert,
+				 int flip)
 {
 
-  glamor_pixmap_private *pixmap_priv = glamor_get_pixmap_private(pixmap);
-  glamor_screen_private *glamor_priv =
-    glamor_get_screen_private(pixmap->drawable.pScreen);
-  glamor_gl_dispatch *dispatch = &glamor_priv->dispatch;
-  static float vertices[8] = {-1, -1,
-			      1, -1,
-			      1,  1,
-			      -1,  1};
-  static float texcoords[8] = {0, 1,
-			       1, 1,
-			       1, 0,
-			       0, 0};
-  static float texcoords_inv[8] = {0, 0,
-				   1, 0,
-				   1, 1,
-				   0, 1};
-  float *ptexcoords;
+	glamor_pixmap_private *pixmap_priv =
+	    glamor_get_pixmap_private(pixmap);
+	glamor_screen_private *glamor_priv =
+	    glamor_get_screen_private(pixmap->drawable.pScreen);
+	glamor_gl_dispatch *dispatch = &glamor_priv->dispatch;
+	static float vertices[8] = { -1, -1,
+		1, -1,
+		1, 1,
+		-1, 1
+	};
+	static float texcoords[8] = { 0, 1,
+		1, 1,
+		1, 0,
+		0, 0
+	};
+	static float texcoords_inv[8] = { 0, 0,
+		1, 0,
+		1, 1,
+		0, 1
+	};
+	float *ptexcoords;
 
-  GLuint tex;
-  int need_flip;
-  need_flip = (flip && !glamor_priv->yInverted);
+	GLuint tex;
+	int need_flip;
+	need_flip = (flip && !glamor_priv->yInverted);
 
-  /* Try fast path firstly, upload the pixmap to the texture attached
-   * to the fbo directly. */
-  if (no_alpha == 0 && no_revert == 1 && !need_flip) {
-    __glamor_upload_pixmap_to_texture(pixmap, format, type, pixmap_priv->tex);
-    return;
-  }
+	/* Try fast path firstly, upload the pixmap to the texture attached
+	 * to the fbo directly. */
+	if (no_alpha == 0 && no_revert == 1 && !need_flip) {
+		__glamor_upload_pixmap_to_texture(pixmap, format, type,
+						  pixmap_priv->tex);
+		return;
+	}
 
 
-  if (need_flip)
-    ptexcoords = texcoords;
-  else
-    ptexcoords = texcoords_inv;
+	if (need_flip)
+		ptexcoords = texcoords;
+	else
+		ptexcoords = texcoords_inv;
 
-  /* Slow path, we need to flip y or wire alpha to 1. */
-  dispatch->glVertexAttribPointer(GLAMOR_VERTEX_POS, 2, GL_FLOAT, GL_FALSE,
-                        2 * sizeof(float),
-                        vertices);
-  dispatch->glEnableVertexAttribArray(GLAMOR_VERTEX_POS);
-  dispatch->glVertexAttribPointer(GLAMOR_VERTEX_SOURCE, 2, GL_FLOAT, GL_FALSE,
-                        2 * sizeof(float),
-                        ptexcoords);
-  dispatch->glEnableVertexAttribArray(GLAMOR_VERTEX_SOURCE);
+	/* Slow path, we need to flip y or wire alpha to 1. */
+	dispatch->glVertexAttribPointer(GLAMOR_VERTEX_POS, 2, GL_FLOAT,
+					GL_FALSE, 2 * sizeof(float),
+					vertices);
+	dispatch->glEnableVertexAttribArray(GLAMOR_VERTEX_POS);
+	dispatch->glVertexAttribPointer(GLAMOR_VERTEX_SOURCE, 2, GL_FLOAT,
+					GL_FALSE, 2 * sizeof(float),
+					ptexcoords);
+	dispatch->glEnableVertexAttribArray(GLAMOR_VERTEX_SOURCE);
 
-  glamor_set_destination_pixmap_priv_nc(pixmap_priv);
-  dispatch->glGenTextures(1, &tex);
+	glamor_set_destination_pixmap_priv_nc(pixmap_priv);
+	dispatch->glGenTextures(1, &tex);
 
-  __glamor_upload_pixmap_to_texture(pixmap, format, type, tex);
-  dispatch->glActiveTexture(GL_TEXTURE0);
-  dispatch->glBindTexture(GL_TEXTURE_2D, tex);
+	__glamor_upload_pixmap_to_texture(pixmap, format, type, tex);
+	dispatch->glActiveTexture(GL_TEXTURE0);
+	dispatch->glBindTexture(GL_TEXTURE_2D, tex);
 
-  dispatch->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-  dispatch->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	dispatch->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+				  GL_NEAREST);
+	dispatch->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER,
+				  GL_NEAREST);
 #ifndef GLAMOR_GLES2
-  dispatch->glEnable(GL_TEXTURE_2D);
+	dispatch->glEnable(GL_TEXTURE_2D);
 #endif
-  dispatch->glUseProgram(glamor_priv->finish_access_prog[no_alpha]);
-  dispatch->glUniform1i(glamor_priv->finish_access_no_revert[no_alpha], no_revert);
-      dispatch->glUniform1i(glamor_priv->finish_access_swap_rb[no_alpha],0);
+	dispatch->glUseProgram(glamor_priv->finish_access_prog[no_alpha]);
+	dispatch->glUniform1i(glamor_priv->
+			      finish_access_no_revert[no_alpha],
+			      no_revert);
+	dispatch->glUniform1i(glamor_priv->finish_access_swap_rb[no_alpha],
+			      0);
 
-  dispatch->glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+	dispatch->glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
 
 #ifndef GLAMOR_GLES2
-  dispatch->glDisable(GL_TEXTURE_2D);
+	dispatch->glDisable(GL_TEXTURE_2D);
 #endif
-  dispatch->glUseProgram(0);
-  dispatch->glDisableVertexAttribArray(GLAMOR_VERTEX_POS);
-  dispatch->glDisableVertexAttribArray(GLAMOR_VERTEX_SOURCE);
-  dispatch->glDeleteTextures(1, &tex);
-  dispatch->glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	dispatch->glUseProgram(0);
+	dispatch->glDisableVertexAttribArray(GLAMOR_VERTEX_POS);
+	dispatch->glDisableVertexAttribArray(GLAMOR_VERTEX_SOURCE);
+	dispatch->glDeleteTextures(1, &tex);
+	dispatch->glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 void
 glamor_pixmap_ensure_fb(PixmapPtr pixmap)
 {
-  int status;
-  glamor_pixmap_private *pixmap_priv = glamor_get_pixmap_private(pixmap);
-  glamor_gl_dispatch *dispatch = &pixmap_priv->glamor_priv->dispatch;
+	int status;
+	glamor_pixmap_private *pixmap_priv =
+	    glamor_get_pixmap_private(pixmap);
+	glamor_gl_dispatch *dispatch = &pixmap_priv->glamor_priv->dispatch;
 
-  if (pixmap_priv->fb == 0)
-    dispatch->glGenFramebuffers(1, &pixmap_priv->fb);
-  assert(pixmap_priv->tex != 0);
-  dispatch->glBindFramebuffer(GL_FRAMEBUFFER, pixmap_priv->fb);
-  dispatch->glFramebufferTexture2D(GL_FRAMEBUFFER,
-                         GL_COLOR_ATTACHMENT0,
-			 GL_TEXTURE_2D,
-			 pixmap_priv->tex,
-			 0);
-    status = dispatch->glCheckFramebufferStatus (GL_FRAMEBUFFER);
-    if (status != GL_FRAMEBUFFER_COMPLETE) {
-        const char *str;
-        switch (status) {
-        case GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT: str= "incomplete attachment"; break;
-        case GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT: str= "incomplete/missing attachment"; break;
-        case GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER: str= "incomplete draw buffer"; break;
-        case GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER: str= "incomplete read buffer"; break;
-        case GL_FRAMEBUFFER_UNSUPPORTED: str= "unsupported"; break;
-        case GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE: str= "incomplete multiple"; break;
-        default: str = "unknown error"; break;
-        }
+	if (pixmap_priv->fb == 0)
+		dispatch->glGenFramebuffers(1, &pixmap_priv->fb);
+	assert(pixmap_priv->tex != 0);
+	dispatch->glBindFramebuffer(GL_FRAMEBUFFER, pixmap_priv->fb);
+	dispatch->glFramebufferTexture2D(GL_FRAMEBUFFER,
+					 GL_COLOR_ATTACHMENT0,
+					 GL_TEXTURE_2D, pixmap_priv->tex,
+					 0);
+	status = dispatch->glCheckFramebufferStatus(GL_FRAMEBUFFER);
+	if (status != GL_FRAMEBUFFER_COMPLETE) {
+		const char *str;
+		switch (status) {
+		case GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT:
+			str = "incomplete attachment";
+			break;
+		case GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT:
+			str = "incomplete/missing attachment";
+			break;
+		case GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER:
+			str = "incomplete draw buffer";
+			break;
+		case GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER:
+			str = "incomplete read buffer";
+			break;
+		case GL_FRAMEBUFFER_UNSUPPORTED:
+			str = "unsupported";
+			break;
+		case GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE:
+			str = "incomplete multiple";
+			break;
+		default:
+			str = "unknown error";
+			break;
+		}
 
-        LogMessageVerb(X_INFO, 0,
-                 "destination is framebuffer incomplete: %s [%#x]\n",
-                 str, status);
-        assert(0);
-    }
+		LogMessageVerb(X_INFO, 0,
+			       "destination is framebuffer incomplete: %s [%#x]\n",
+			       str, status);
+		assert(0);
+	}
 }
 
 /*  
@@ -390,102 +421,115 @@ glamor_pixmap_ensure_fb(PixmapPtr pixmap)
 static int
 glamor_pixmap_upload_prepare(PixmapPtr pixmap, int no_alpha, int no_revert)
 {
-  int need_fbo;
-  glamor_pixmap_private *pixmap_priv = glamor_get_pixmap_private(pixmap);
-  glamor_screen_private *glamor_priv = glamor_get_screen_private(pixmap->drawable.pScreen);
-  glamor_gl_dispatch *dispatch = &glamor_priv->dispatch;
+	int need_fbo;
+	glamor_pixmap_private *pixmap_priv =
+	    glamor_get_pixmap_private(pixmap);
+	glamor_screen_private *glamor_priv =
+	    glamor_get_screen_private(pixmap->drawable.pScreen);
+	glamor_gl_dispatch *dispatch = &glamor_priv->dispatch;
 
-  if (!glamor_check_fbo_size(glamor_priv, pixmap->drawable.width , pixmap->drawable.height) 
-      || !glamor_check_fbo_depth(pixmap->drawable.depth)) {
-    glamor_fallback("upload failed reason: bad size or depth %d x %d @depth %d \n",
-		    pixmap->drawable.width, pixmap->drawable.height, pixmap->drawable.depth);
-    return -1;
-  }
+	if (!glamor_check_fbo_size
+	    (glamor_priv, pixmap->drawable.width, pixmap->drawable.height)
+	    || !glamor_check_fbo_depth(pixmap->drawable.depth)) {
+		glamor_fallback
+		    ("upload failed reason: bad size or depth %d x %d @depth %d \n",
+		     pixmap->drawable.width, pixmap->drawable.height,
+		     pixmap->drawable.depth);
+		return -1;
+	}
 
-  if (GLAMOR_PIXMAP_PRIV_HAS_FBO(pixmap_priv)) 
-    return 0; 
+	if (GLAMOR_PIXMAP_PRIV_HAS_FBO(pixmap_priv))
+		return 0;
 
-  if (no_alpha != 0 || no_revert == 0 || !glamor_priv->yInverted)
-    need_fbo = 1;
-  else
-    need_fbo = 0;
+	if (no_alpha != 0 || no_revert == 0 || !glamor_priv->yInverted)
+		need_fbo = 1;
+	else
+		need_fbo = 0;
 
-  if (pixmap_priv->tex == 0) 
-    dispatch->glGenTextures(1, &pixmap_priv->tex);
+	if (pixmap_priv->tex == 0)
+		dispatch->glGenTextures(1, &pixmap_priv->tex);
 
-  if (need_fbo) {
-    dispatch->glBindTexture(GL_TEXTURE_2D, pixmap_priv->tex);
-    dispatch->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    dispatch->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    dispatch->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, pixmap->drawable.width, 
-		 pixmap->drawable.height, 0,
-		 GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-    glamor_pixmap_ensure_fb(pixmap);
-  }
- 
-  return 0;
+	if (need_fbo) {
+		dispatch->glBindTexture(GL_TEXTURE_2D, pixmap_priv->tex);
+		dispatch->glTexParameteri(GL_TEXTURE_2D,
+					  GL_TEXTURE_MIN_FILTER,
+					  GL_NEAREST);
+		dispatch->glTexParameteri(GL_TEXTURE_2D,
+					  GL_TEXTURE_MAG_FILTER,
+					  GL_NEAREST);
+		dispatch->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA,
+				       pixmap->drawable.width,
+				       pixmap->drawable.height, 0, GL_RGBA,
+				       GL_UNSIGNED_BYTE, NULL);
+		glamor_pixmap_ensure_fb(pixmap);
+	}
+
+	return 0;
 }
- 
-enum glamor_pixmap_status 
+
+enum glamor_pixmap_status
 glamor_upload_pixmap_to_texture(PixmapPtr pixmap)
 {
-  GLenum format, type;
-  int no_alpha, no_revert;
+	GLenum format, type;
+	int no_alpha, no_revert;
 
-  if (glamor_get_tex_format_type_from_pixmap(pixmap, 
-					     &format, 
-					     &type, 
-					     &no_alpha,
-                                             &no_revert)) {
-    glamor_fallback("Unknown pixmap depth %d.\n", pixmap->drawable.depth);
-    return GLAMOR_UPLOAD_FAILED;
-  }
-  if (glamor_pixmap_upload_prepare(pixmap, no_alpha, no_revert))
-    return GLAMOR_UPLOAD_FAILED;
-  glamor_debug_output(GLAMOR_DEBUG_TEXTURE_DYNAMIC_UPLOAD,
-		      "Uploading pixmap %p  %dx%d depth%d.\n", 
-		      pixmap, 
-		      pixmap->drawable.width, 
-		      pixmap->drawable.height,
-		      pixmap->drawable.depth);
-  _glamor_upload_pixmap_to_texture(pixmap, format, type, no_alpha, no_revert, 1);
-  return GLAMOR_UPLOAD_DONE;
+	if (glamor_get_tex_format_type_from_pixmap(pixmap,
+						   &format,
+						   &type, &no_alpha,
+						   &no_revert)) {
+		glamor_fallback("Unknown pixmap depth %d.\n",
+				pixmap->drawable.depth);
+		return GLAMOR_UPLOAD_FAILED;
+	}
+	if (glamor_pixmap_upload_prepare(pixmap, no_alpha, no_revert))
+		return GLAMOR_UPLOAD_FAILED;
+	glamor_debug_output(GLAMOR_DEBUG_TEXTURE_DYNAMIC_UPLOAD,
+			    "Uploading pixmap %p  %dx%d depth%d.\n",
+			    pixmap,
+			    pixmap->drawable.width,
+			    pixmap->drawable.height,
+			    pixmap->drawable.depth);
+	_glamor_upload_pixmap_to_texture(pixmap, format, type, no_alpha,
+					 no_revert, 1);
+	return GLAMOR_UPLOAD_DONE;
 }
 
 #if 0
-enum glamor_pixmap_status 
+enum glamor_pixmap_status
 glamor_upload_pixmap_to_texure_from_data(PixmapPtr pixmap, void *data)
 {
-  enum glamor_pixmap_status upload_status;
-  glamor_pixmap_private *pixmap_priv = glamor_get_pixmap_private(pixmap);
+	enum glamor_pixmap_status upload_status;
+	glamor_pixmap_private *pixmap_priv =
+	    glamor_get_pixmap_private(pixmap);
 
-  assert(pixmap_priv->pbo_valid == 0);
-  assert(pixmap->devPrivate.ptr == NULL);
-  pixmap->devPrivate.ptr = data;
-  upload_status = glamor_upload_pixmap_to_texture(pixmap);
-  pixmap->devPrivate.ptr = NULL;
-  return upload_status;
+	assert(pixmap_priv->pbo_valid == 0);
+	assert(pixmap->devPrivate.ptr == NULL);
+	pixmap->devPrivate.ptr = data;
+	upload_status = glamor_upload_pixmap_to_texture(pixmap);
+	pixmap->devPrivate.ptr = NULL;
+	return upload_status;
 }
 #endif
 
 void
 glamor_restore_pixmap_to_texture(PixmapPtr pixmap)
 {
-  GLenum format, type;
-  int no_alpha, no_revert;
+	GLenum format, type;
+	int no_alpha, no_revert;
 
-  if (glamor_get_tex_format_type_from_pixmap(pixmap, 
-					     &format, 
-					     &type, 
-					     &no_alpha, 
-                                             &no_revert)) {
-    ErrorF("Unknown pixmap depth %d.\n", pixmap->drawable.depth);
-    assert(0);
-  }
+	if (glamor_get_tex_format_type_from_pixmap(pixmap,
+						   &format,
+						   &type, &no_alpha,
+						   &no_revert)) {
+		ErrorF("Unknown pixmap depth %d.\n",
+		       pixmap->drawable.depth);
+		assert(0);
+	}
 
-  in_restore = 1;
-  _glamor_upload_pixmap_to_texture(pixmap, format, type, no_alpha, no_revert, 1);
-  in_restore = 0;
+	in_restore = 1;
+	_glamor_upload_pixmap_to_texture(pixmap, format, type, no_alpha,
+					 no_revert, 1);
+	in_restore = 0;
 }
 
 /* 
@@ -497,77 +541,82 @@ glamor_restore_pixmap_to_texture(PixmapPtr pixmap)
  * */
 
 PixmapPtr
-glamor_es2_pixmap_read_prepare(PixmapPtr source, GLenum *format, 
-                               GLenum *type, int no_alpha, int no_revert)
+glamor_es2_pixmap_read_prepare(PixmapPtr source, GLenum * format,
+			       GLenum * type, int no_alpha, int no_revert)
 {
-    glamor_pixmap_private *source_priv;
-    glamor_screen_private *glamor_priv;
-    ScreenPtr screen;
-    PixmapPtr temp_pixmap;
-    glamor_pixmap_private *temp_pixmap_priv;
-    glamor_gl_dispatch *dispatch;
-    static float vertices[8] = {-1, -1,
-			      1, -1,
-			      1,  1,
-			      -1,  1};
-    static float texcoords[8] = {0, 0,
-				   1, 0,
-				   1, 1,
-				   0, 1};
+	glamor_pixmap_private *source_priv;
+	glamor_screen_private *glamor_priv;
+	ScreenPtr screen;
+	PixmapPtr temp_pixmap;
+	glamor_pixmap_private *temp_pixmap_priv;
+	glamor_gl_dispatch *dispatch;
+	static float vertices[8] = { -1, -1,
+		1, -1,
+		1, 1,
+		-1, 1
+	};
+	static float texcoords[8] = { 0, 0,
+		1, 0,
+		1, 1,
+		0, 1
+	};
 
-    int swap_rb = 0;
+	int swap_rb = 0;
 
-    screen = source->drawable.pScreen;
+	screen = source->drawable.pScreen;
 
-    glamor_priv = glamor_get_screen_private(screen);
-    source_priv = glamor_get_pixmap_private(source);
-    dispatch = &glamor_priv->dispatch;
-    if (*format == GL_BGRA) {
-      *format = GL_RGBA;
-      swap_rb = 1;
-    }
+	glamor_priv = glamor_get_screen_private(screen);
+	source_priv = glamor_get_pixmap_private(source);
+	dispatch = &glamor_priv->dispatch;
+	if (*format == GL_BGRA) {
+		*format = GL_RGBA;
+		swap_rb = 1;
+	}
 
 
-    temp_pixmap = (*screen->CreatePixmap)(screen,
-			                  source->drawable.width,
-					  source->drawable.height,
-					  source->drawable.depth,
-					  0);
+	temp_pixmap = (*screen->CreatePixmap) (screen,
+					       source->drawable.width,
+					       source->drawable.height,
+					       source->drawable.depth, 0);
 
-    temp_pixmap_priv = glamor_get_pixmap_private(temp_pixmap);
+	temp_pixmap_priv = glamor_get_pixmap_private(temp_pixmap);
 
-    dispatch->glBindTexture(GL_TEXTURE_2D, temp_pixmap_priv->tex);
-    dispatch->glTexImage2D(GL_TEXTURE_2D, 0, *format, source->drawable.width, 
-		 source->drawable.height, 0,
-		 *format, *type, NULL);
-    
-    dispatch->glVertexAttribPointer(GLAMOR_VERTEX_POS, 2, GL_FLOAT, GL_FALSE,
-                        2 * sizeof(float),
-                        vertices);
-    dispatch->glEnableVertexAttribArray(GLAMOR_VERTEX_POS);
-    
-    dispatch->glVertexAttribPointer(GLAMOR_VERTEX_SOURCE, 2, GL_FLOAT, GL_FALSE,
-                        2 * sizeof(float),
-                        texcoords);
-    dispatch->glEnableVertexAttribArray(GLAMOR_VERTEX_SOURCE);
+	dispatch->glBindTexture(GL_TEXTURE_2D, temp_pixmap_priv->tex);
+	dispatch->glTexImage2D(GL_TEXTURE_2D, 0, *format,
+			       source->drawable.width,
+			       source->drawable.height, 0, *format, *type,
+			       NULL);
 
-    dispatch->glActiveTexture(GL_TEXTURE0);
-    dispatch->glBindTexture(GL_TEXTURE_2D, source_priv->tex);
+	dispatch->glVertexAttribPointer(GLAMOR_VERTEX_POS, 2, GL_FLOAT,
+					GL_FALSE, 2 * sizeof(float),
+					vertices);
+	dispatch->glEnableVertexAttribArray(GLAMOR_VERTEX_POS);
 
-    glamor_set_destination_pixmap_priv_nc(temp_pixmap_priv);
+	dispatch->glVertexAttribPointer(GLAMOR_VERTEX_SOURCE, 2, GL_FLOAT,
+					GL_FALSE, 2 * sizeof(float),
+					texcoords);
+	dispatch->glEnableVertexAttribArray(GLAMOR_VERTEX_SOURCE);
 
-    dispatch->glUseProgram(glamor_priv->finish_access_prog[no_alpha]);
-    dispatch->glUniform1i(glamor_priv->finish_access_no_revert[no_alpha], no_revert);
-      dispatch->glUniform1i(glamor_priv->finish_access_swap_rb[no_alpha], swap_rb);
+	dispatch->glActiveTexture(GL_TEXTURE0);
+	dispatch->glBindTexture(GL_TEXTURE_2D, source_priv->tex);
 
-    dispatch->glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+	glamor_set_destination_pixmap_priv_nc(temp_pixmap_priv);
 
-    dispatch->glDisableVertexAttribArray(GLAMOR_VERTEX_POS);
-    dispatch->glDisableVertexAttribArray(GLAMOR_VERTEX_SOURCE);
-    dispatch->glUseProgram(0);
-    return temp_pixmap; 
+	dispatch->glUseProgram(glamor_priv->finish_access_prog[no_alpha]);
+	dispatch->glUniform1i(glamor_priv->
+			      finish_access_no_revert[no_alpha],
+			      no_revert);
+	dispatch->glUniform1i(glamor_priv->finish_access_swap_rb[no_alpha],
+			      swap_rb);
+
+	dispatch->glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+
+	dispatch->glDisableVertexAttribArray(GLAMOR_VERTEX_POS);
+	dispatch->glDisableVertexAttribArray(GLAMOR_VERTEX_SOURCE);
+	dispatch->glUseProgram(0);
+	return temp_pixmap;
 }
- 
+
 
 /**
  * Move a pixmap to CPU memory.
@@ -579,174 +628,194 @@ glamor_es2_pixmap_read_prepare(PixmapPtr source, GLenum *format,
  * Otherwise return FALSE.
  **/
 
-Bool 
+Bool
 glamor_download_pixmap_to_cpu(PixmapPtr pixmap, glamor_access_t access)
 {
-  glamor_pixmap_private *pixmap_priv = glamor_get_pixmap_private(pixmap);
-  unsigned int stride, row_length, y;
-  GLenum format, type, gl_access, gl_usage;
-  int no_alpha, no_revert;
-  uint8_t *data = NULL, *read;
-  PixmapPtr temp_pixmap = NULL;
-  ScreenPtr screen;
-  glamor_screen_private *glamor_priv =
-    glamor_get_screen_private(pixmap->drawable.pScreen);
-  glamor_gl_dispatch *dispatch = &glamor_priv->dispatch;
-  
-  screen = pixmap->drawable.pScreen;
-  if (!GLAMOR_PIXMAP_PRIV_HAS_FBO(pixmap_priv))
-    return TRUE;
-  if (glamor_get_tex_format_type_from_pixmap(pixmap, 
-					     &format,
-					     &type, 
-					     &no_alpha,
-                                             &no_revert)) {
-    ErrorF("Unknown pixmap depth %d.\n", pixmap->drawable.depth);
-    assert(0);  // Should never happen.
-    return FALSE;
-  }
+	glamor_pixmap_private *pixmap_priv =
+	    glamor_get_pixmap_private(pixmap);
+	unsigned int stride, row_length, y;
+	GLenum format, type, gl_access, gl_usage;
+	int no_alpha, no_revert;
+	uint8_t *data = NULL, *read;
+	PixmapPtr temp_pixmap = NULL;
+	ScreenPtr screen;
+	glamor_screen_private *glamor_priv =
+	    glamor_get_screen_private(pixmap->drawable.pScreen);
+	glamor_gl_dispatch *dispatch = &glamor_priv->dispatch;
 
-  pixmap_priv->access_mode = access;
-  glamor_debug_output(GLAMOR_DEBUG_TEXTURE_DOWNLOAD,
-		      "Downloading pixmap %p  %dx%d depth%d\n", 
-		      pixmap, 
-		      pixmap->drawable.width, 
-		      pixmap->drawable.height,
-		      pixmap->drawable.depth);
+	screen = pixmap->drawable.pScreen;
+	if (!GLAMOR_PIXMAP_PRIV_HAS_FBO(pixmap_priv))
+		return TRUE;
+	if (glamor_get_tex_format_type_from_pixmap(pixmap,
+						   &format,
+						   &type, &no_alpha,
+						   &no_revert)) {
+		ErrorF("Unknown pixmap depth %d.\n",
+		       pixmap->drawable.depth);
+		assert(0);	// Should never happen.
+		return FALSE;
+	}
 
-  stride = pixmap->devKind;
+	pixmap_priv->access_mode = access;
+	glamor_debug_output(GLAMOR_DEBUG_TEXTURE_DOWNLOAD,
+			    "Downloading pixmap %p  %dx%d depth%d\n",
+			    pixmap,
+			    pixmap->drawable.width,
+			    pixmap->drawable.height,
+			    pixmap->drawable.depth);
 
-  glamor_set_destination_pixmap_priv_nc(pixmap_priv);
-  /* XXX we may don't need to validate it on GPU here,
-   * we can just validate it on CPU. */
-  glamor_validate_pixmap(pixmap); 
- 
-  if (glamor_priv->gl_flavor == GLAMOR_GL_ES2
-    && ((format != GL_RGBA && format != GL_RGB && format != GL_ALPHA) || no_revert != 1)) {
-    
-    temp_pixmap = glamor_es2_pixmap_read_prepare(pixmap, &format, &type, no_alpha, no_revert);
+	stride = pixmap->devKind;
 
-  } 
- switch (access) {
-  case GLAMOR_ACCESS_RO:
-    gl_access = GL_READ_ONLY;
-    gl_usage = GL_STREAM_READ;
-    break;
-  case GLAMOR_ACCESS_WO:
-    data = malloc(stride * pixmap->drawable.height);
-    goto done;
-    break;
-  case GLAMOR_ACCESS_RW:
-    gl_access = GL_READ_WRITE;
-    gl_usage = GL_DYNAMIC_DRAW;
-    break;
-  default:
-    ErrorF("Glamor: Invalid access code. %d\n", access);
-    assert(0);
-  }
-  if (glamor_priv->gl_flavor == GLAMOR_GL_ES2) {
-    data = malloc(stride * pixmap->drawable.height);
-  }
-  row_length = (stride * 8) / pixmap->drawable.bitsPerPixel;
+	glamor_set_destination_pixmap_priv_nc(pixmap_priv);
+	/* XXX we may don't need to validate it on GPU here,
+	 * we can just validate it on CPU. */
+	glamor_validate_pixmap(pixmap);
 
-  if (glamor_priv->gl_flavor == GLAMOR_GL_DESKTOP) {
-    dispatch->glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    dispatch->glPixelStorei(GL_PACK_ROW_LENGTH, row_length);
-  }
-  else {
-    dispatch->glPixelStorei(GL_PACK_ALIGNMENT, 4);
-  //  dispatch->glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-  }
-  if (glamor_priv->has_pack_invert || glamor_priv->yInverted) {
+	if (glamor_priv->gl_flavor == GLAMOR_GL_ES2
+	    &&
+	    ((format != GL_RGBA && format != GL_RGB && format != GL_ALPHA)
+	     || no_revert != 1)) {
 
-    if (!glamor_priv->yInverted) {
-      assert(glamor_priv->gl_flavor == GLAMOR_GL_DESKTOP); 
-      dispatch->glPixelStorei(GL_PACK_INVERT_MESA, 1);
-    }
-    
-    if (glamor_priv->gl_flavor == GLAMOR_GL_DESKTOP) {
-    if (pixmap_priv->pbo == 0)
-      dispatch->glGenBuffers (1, &pixmap_priv->pbo);
-    dispatch->glBindBuffer (GL_PIXEL_PACK_BUFFER, pixmap_priv->pbo);
-    dispatch->glBufferData (GL_PIXEL_PACK_BUFFER,
-		     stride * pixmap->drawable.height,
-		     NULL, gl_usage);
-    dispatch->glReadPixels (0, 0,
-                    row_length, pixmap->drawable.height,
-                    format, type, 0);
-    data = dispatch->glMapBuffer (GL_PIXEL_PACK_BUFFER, gl_access);
-    pixmap_priv->pbo_valid = TRUE;
+		temp_pixmap =
+		    glamor_es2_pixmap_read_prepare(pixmap, &format,
+						   &type, no_alpha,
+						   no_revert);
 
-    if (!glamor_priv->yInverted) {
-      assert(glamor_priv->gl_flavor == GLAMOR_GL_DESKTOP);
-      dispatch->glPixelStorei(GL_PACK_INVERT_MESA, 0);
-    }
-    dispatch->glBindBuffer (GL_PIXEL_PACK_BUFFER, 0);
+	}
+	switch (access) {
+	case GLAMOR_ACCESS_RO:
+		gl_access = GL_READ_ONLY;
+		gl_usage = GL_STREAM_READ;
+		break;
+	case GLAMOR_ACCESS_WO:
+		data = malloc(stride * pixmap->drawable.height);
+		goto done;
+		break;
+	case GLAMOR_ACCESS_RW:
+		gl_access = GL_READ_WRITE;
+		gl_usage = GL_DYNAMIC_DRAW;
+		break;
+	default:
+		ErrorF("Glamor: Invalid access code. %d\n", access);
+		assert(0);
+	}
+	if (glamor_priv->gl_flavor == GLAMOR_GL_ES2) {
+		data = malloc(stride * pixmap->drawable.height);
+	}
+	row_length = (stride * 8) / pixmap->drawable.bitsPerPixel;
 
-    } else {
-    if (type == GL_UNSIGNED_SHORT_1_5_5_5_REV)
-      type = GL_UNSIGNED_SHORT_5_5_5_1;
-    dispatch->glReadPixels (0, 0,
-                    pixmap->drawable.width, pixmap->drawable.height,
-                    format, type, data);
-    }
-  } else {
-    data = malloc(stride * pixmap->drawable.height);
-    assert(data);
-    if (access != GLAMOR_ACCESS_WO) {
-      if (pixmap_priv->pbo == 0)
-	dispatch->glGenBuffers(1, &pixmap_priv->pbo);
-      dispatch->glBindBuffer(GL_PIXEL_PACK_BUFFER, pixmap_priv->pbo);
-      dispatch->glBufferData(GL_PIXEL_PACK_BUFFER,
-		      stride * pixmap->drawable.height,
-		      NULL, GL_STREAM_READ);
-      dispatch->glReadPixels (0, 0, row_length, pixmap->drawable.height,
-		    format, type, 0);
-      read = dispatch->glMapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY);
-	  
-      for (y = 0; y < pixmap->drawable.height; y++)
-	memcpy(data + y * stride,
-	       read + (pixmap->drawable.height - y - 1) * stride, stride);
-      dispatch->glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
-      dispatch->glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-      pixmap_priv->pbo_valid = FALSE;
-      dispatch->glDeleteBuffers(1, &pixmap_priv->pbo);
-      pixmap_priv->pbo = 0;
-    }
-  }
+	if (glamor_priv->gl_flavor == GLAMOR_GL_DESKTOP) {
+		dispatch->glPixelStorei(GL_PACK_ALIGNMENT, 1);
+		dispatch->glPixelStorei(GL_PACK_ROW_LENGTH, row_length);
+	} else {
+		dispatch->glPixelStorei(GL_PACK_ALIGNMENT, 4);
+		//  dispatch->glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+	}
+	if (glamor_priv->has_pack_invert || glamor_priv->yInverted) {
 
-  dispatch->glBindFramebuffer(GL_FRAMEBUFFER, 0);
-done:
-  pixmap->devPrivate.ptr = data;
+		if (!glamor_priv->yInverted) {
+			assert(glamor_priv->gl_flavor ==
+			       GLAMOR_GL_DESKTOP);
+			dispatch->glPixelStorei(GL_PACK_INVERT_MESA, 1);
+		}
 
-  if (temp_pixmap) { 
-      (*screen->DestroyPixmap)(temp_pixmap);
-  }
+		if (glamor_priv->gl_flavor == GLAMOR_GL_DESKTOP) {
+			if (pixmap_priv->pbo == 0)
+				dispatch->glGenBuffers(1,
+						       &pixmap_priv->pbo);
+			dispatch->glBindBuffer(GL_PIXEL_PACK_BUFFER,
+					       pixmap_priv->pbo);
+			dispatch->glBufferData(GL_PIXEL_PACK_BUFFER,
+					       stride *
+					       pixmap->drawable.height,
+					       NULL, gl_usage);
+			dispatch->glReadPixels(0, 0, row_length,
+					       pixmap->drawable.height,
+					       format, type, 0);
+			data = dispatch->glMapBuffer(GL_PIXEL_PACK_BUFFER,
+						     gl_access);
+			pixmap_priv->pbo_valid = TRUE;
 
-  return TRUE;
+			if (!glamor_priv->yInverted) {
+				assert(glamor_priv->gl_flavor ==
+				       GLAMOR_GL_DESKTOP);
+				dispatch->glPixelStorei
+				    (GL_PACK_INVERT_MESA, 0);
+			}
+			dispatch->glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+
+		} else {
+			if (type == GL_UNSIGNED_SHORT_1_5_5_5_REV)
+				type = GL_UNSIGNED_SHORT_5_5_5_1;
+			dispatch->glReadPixels(0, 0,
+					       pixmap->drawable.width,
+					       pixmap->drawable.height,
+					       format, type, data);
+		}
+	} else {
+		data = malloc(stride * pixmap->drawable.height);
+		assert(data);
+		if (access != GLAMOR_ACCESS_WO) {
+			if (pixmap_priv->pbo == 0)
+				dispatch->glGenBuffers(1,
+						       &pixmap_priv->pbo);
+			dispatch->glBindBuffer(GL_PIXEL_PACK_BUFFER,
+					       pixmap_priv->pbo);
+			dispatch->glBufferData(GL_PIXEL_PACK_BUFFER,
+					       stride *
+					       pixmap->drawable.height,
+					       NULL, GL_STREAM_READ);
+			dispatch->glReadPixels(0, 0, row_length,
+					       pixmap->drawable.height,
+					       format, type, 0);
+			read = dispatch->glMapBuffer(GL_PIXEL_PACK_BUFFER,
+						     GL_READ_ONLY);
+
+			for (y = 0; y < pixmap->drawable.height; y++)
+				memcpy(data + y * stride,
+				       read + (pixmap->drawable.height -
+					       y - 1) * stride, stride);
+			dispatch->glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+			dispatch->glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+			pixmap_priv->pbo_valid = FALSE;
+			dispatch->glDeleteBuffers(1, &pixmap_priv->pbo);
+			pixmap_priv->pbo = 0;
+		}
+	}
+
+	dispatch->glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      done:
+	pixmap->devPrivate.ptr = data;
+
+	if (temp_pixmap) {
+		(*screen->DestroyPixmap) (temp_pixmap);
+	}
+
+	return TRUE;
 }
 
 
 
-static void 
+static void
 _glamor_destroy_upload_pixmap(PixmapPtr pixmap)
 {
-  glamor_pixmap_private *pixmap_priv = glamor_get_pixmap_private(pixmap);
-  glamor_gl_dispatch *dispatch = &pixmap_priv->glamor_priv->dispatch;
+	glamor_pixmap_private *pixmap_priv =
+	    glamor_get_pixmap_private(pixmap);
+	glamor_gl_dispatch *dispatch = &pixmap_priv->glamor_priv->dispatch;
 
-  assert(pixmap_priv->gl_fbo == 0);
-  if (pixmap_priv->fb)
-    dispatch->glDeleteFramebuffers(1, &pixmap_priv->fb);
-  if (pixmap_priv->tex)
-    dispatch->glDeleteTextures(1, &pixmap_priv->tex);
-  if (pixmap_priv->pbo)
-    dispatch->glDeleteBuffers(1, &pixmap_priv->pbo);
-  pixmap_priv->fb = pixmap_priv->tex = pixmap_priv->pbo = 0;
+	assert(pixmap_priv->gl_fbo == 0);
+	if (pixmap_priv->fb)
+		dispatch->glDeleteFramebuffers(1, &pixmap_priv->fb);
+	if (pixmap_priv->tex)
+		dispatch->glDeleteTextures(1, &pixmap_priv->tex);
+	if (pixmap_priv->pbo)
+		dispatch->glDeleteBuffers(1, &pixmap_priv->pbo);
+	pixmap_priv->fb = pixmap_priv->tex = pixmap_priv->pbo = 0;
 
 }
 
-void glamor_destroy_upload_pixmap(PixmapPtr pixmap)
+void
+glamor_destroy_upload_pixmap(PixmapPtr pixmap)
 {
-  _glamor_destroy_upload_pixmap(pixmap);
+	_glamor_destroy_upload_pixmap(pixmap);
 }
-
