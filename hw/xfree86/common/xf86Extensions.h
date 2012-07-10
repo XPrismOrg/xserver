@@ -35,6 +35,7 @@ extern void XFree86DRIExtensionInit(void);
 
 #ifdef DRI2
 #include <X11/extensions/dri2proto.h>
+extern Bool noDRI2Extension;
 extern void DRI2ExtensionInit(void);
 #endif
 
