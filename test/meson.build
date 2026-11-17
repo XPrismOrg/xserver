@@ -290,6 +290,7 @@ if build_xorg
         '-Wl,-wrap,AddResource',
         '-Wl,-wrap,GrabButton',
         '-Wl,-wrap,_XSERVTransSendFd',
+        '-Wl,-wrap,GrabKey',
        ]
     else
        ldwraps = []
