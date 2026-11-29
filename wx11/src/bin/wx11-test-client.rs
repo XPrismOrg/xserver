@@ -48,9 +48,9 @@ use std::io::Write;
 use std::os::fd::AsFd;
 
 use wayland_client::protocol::{
-    wl_buffer, wl_callback, wl_compositor, wl_region, wl_subcompositor, wl_subsurface, wl_data_device, wl_data_device_manager, wl_data_offer,
-    wl_data_source, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
-    wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
+    wl_data_source, wl_keyboard, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm,
+    wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
 };
 use wayland_client::{
     delegate_noop, event_created_child, Connection, Dispatch, QueueHandle, WEnum,
@@ -195,7 +195,13 @@ impl App {
     }
 
     /// attach a buffer of color to surface (no commit)
-    fn fill(&self, surface: &wl_surface::WlSurface, (w, h): (i32, i32), color: u32, qh: &QueueHandle<App>) {
+    fn fill(
+        &self,
+        surface: &wl_surface::WlSurface,
+        (w, h): (i32, i32),
+        color: u32,
+        qh: &QueueHandle<App>,
+    ) {
         let stride = w * 4;
         let len = (stride * h) as usize;
         let file = shm_file(len);
@@ -204,7 +210,11 @@ impl App {
             data.extend_from_slice(&color.to_le_bytes());
         }
         (&file).write_all(&data).expect("shm write");
-        let pool = self.shm.as_ref().unwrap().create_pool(file.as_fd(), len as i32, qh, ());
+        let pool = self
+            .shm
+            .as_ref()
+            .unwrap()
+            .create_pool(file.as_fd(), len as i32, qh, ());
         let buffer = pool.create_buffer(0, w, h, stride, wl_shm::Format::Xrgb8888, qh, ());
         pool.destroy();
         surface.attach(Some(&buffer), 0, 0);
@@ -415,7 +425,10 @@ impl Dispatch<wl_callback::WlCallback, (i32, i32, bool)> for App {
             }
             say(format!("drawn {w} {h}"));
             // --sub-recolor: the desynchronized subsurface changes alone
-            let recolor = app.sub_spec.as_mut().and_then(|s| s.recolor.take().map(|c| (c, s.size)));
+            let recolor = app
+                .sub_spec
+                .as_mut()
+                .and_then(|s| s.recolor.take().map(|c| (c, s.size)));
             if let (Some((color, size)), Some((child, _))) = (recolor, app.sub.clone()) {
                 app.fill(&child, size, color, qh);
                 child.commit();
@@ -619,7 +632,11 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for App {
     ) {
         match &event {
             wl_data_device::Event::DataOffer { .. } => app.offer_mimes.clear(),
-            wl_data_device::Event::Enter { serial, id: Some(offer), .. } if app.drop_target => {
+            wl_data_device::Event::Enter {
+                serial,
+                id: Some(offer),
+                ..
+            } if app.drop_target => {
                 say(format!("drag enter {}", app.offer_mimes.join(",")));
                 let want = mime();
                 if app.offer_mimes.contains(&want) {

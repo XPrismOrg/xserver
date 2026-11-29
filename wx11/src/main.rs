@@ -53,15 +53,14 @@ use smithay::reexports::wayland_server::{Client, Display, DisplayHandle, Resourc
 use smithay::utils::{Logical, Rectangle, Serial, SERIAL_COUNTER};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
-    get_parent, with_states, with_surface_tree_upward, BufferAssignment,
-    CompositorClientState, CompositorHandler, CompositorState, SubsurfaceCachedState,
-    SurfaceAttributes, TraversalAction,
+    get_parent, with_states, with_surface_tree_upward, BufferAssignment, CompositorClientState,
+    CompositorHandler, CompositorState, SubsurfaceCachedState, SurfaceAttributes, TraversalAction,
 };
 use smithay::wayland::output::{OutputHandler, OutputManagerState};
 use smithay::wayland::selection::data_device::{
     clear_data_device_selection, request_data_device_client_selection, set_data_device_focus,
-    set_data_device_selection, start_dnd, ClientDndGrabHandler, DataDeviceHandler,
-    DataDeviceState, ServerDndGrabHandler, SourceMetadata,
+    set_data_device_selection, start_dnd, ClientDndGrabHandler, DataDeviceHandler, DataDeviceState,
+    ServerDndGrabHandler, SourceMetadata,
 };
 use smithay::wayland::selection::primary_selection::{
     clear_primary_selection, request_primary_client_selection, set_primary_focus,
@@ -363,7 +362,17 @@ fn place_in_tree(
 /// draws src (premultiplied BGRA, or BGRX if !alpha) over dst at x, y,
 /// clipped to dst
 #[allow(clippy::too_many_arguments)]
-fn blend(dst: &mut [u8], dw: u32, dh: u32, src: &[u8], sw: u32, sh: u32, x: i32, y: i32, alpha: bool) {
+fn blend(
+    dst: &mut [u8],
+    dw: u32,
+    dh: u32,
+    src: &[u8],
+    sw: u32,
+    sh: u32,
+    x: i32,
+    y: i32,
+    alpha: bool,
+) {
     let (dw, dh, sw, sh) = (dw as i64, dh as i64, sw as i64, sh as i64);
     let (x, y) = (x as i64, y as i64);
     let (x0, x1) = (x.max(0), (x + sw).min(dw));
@@ -377,13 +386,23 @@ fn blend(dst: &mut [u8], dw: u32, dh: u32, src: &[u8], sw: u32, sh: u32, x: i32,
         let n = ((x1 - x0) * 4) as usize;
         let (src, dst) = (&src[s..s + n], &mut dst[d..d + n]);
         if !alpha {
-            for (dp, sp) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+            for (dp, sp) in dst
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(src.as_chunks::<4>().0)
+            {
                 dp[..3].copy_from_slice(&sp[..3]);
                 dp[3] = 0xff;
             }
             continue;
         }
-        for (dp, sp) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+        for (dp, sp) in dst
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(src.as_chunks::<4>().0)
+        {
             let a = sp[3] as u32;
             if a == 0xff {
                 dp.copy_from_slice(sp);
@@ -425,7 +444,6 @@ fn read_pixels(buffer: &WlBuffer) -> Option<(u32, u32, Vec<u8>, bool)> {
     buffer.release();
     image
 }
-
 
 impl State {
     fn frame_done(&self, callbacks: Vec<WlCallback>) {
@@ -596,7 +614,6 @@ impl State {
 
     /// show a toplevel's picture (a window keeps the visual of its first)
     fn show_image(&mut self, id: &Id, w: u32, h: u32, pixels: Vec<u8>, alpha: bool) {
-
         let wl_surface = self.toplevels[id].surface.wl_surface().clone();
         let Some(conn) = self.conn_for(&wl_surface) else {
             return;
@@ -952,7 +969,9 @@ impl State {
                         self.write_paste(fd, data);
                     }
                 }
-                x::Event::DndEnter(win, source, types) => self.x_drag_enter(conn, win, source, types),
+                x::Event::DndEnter(win, source, types) => {
+                    self.x_drag_enter(conn, win, source, types)
+                }
                 x::Event::DndPosition(win, source, x, y, time) => {
                     self.x_drag_position(win, source, x, y, time)
                 }
@@ -1417,9 +1436,15 @@ fn x_dnd_target(types: &[String], mime: &str) -> String {
         return mime.to_string();
     }
     if x::is_text(mime) || TEXT_TYPES.contains(&mime) {
-        if let Some(t) = ["UTF8_STRING", "text/plain;charset=utf-8", "TEXT", "STRING", "text/plain"]
-            .into_iter()
-            .find(|t| types.iter().any(|x| x == t))
+        if let Some(t) = [
+            "UTF8_STRING",
+            "text/plain;charset=utf-8",
+            "TEXT",
+            "STRING",
+            "text/plain",
+        ]
+        .into_iter()
+        .find(|t| types.iter().any(|x| x == t))
         {
             return t.to_string();
         }
@@ -1454,11 +1479,21 @@ impl State {
             dnd_action: DndAction::Copy,
         };
         let (dh, seat) = (self.dh.clone(), self.seat.clone());
-        start_dnd(&dh, &seat, self, SERIAL_COUNTER.next_serial(), Some(start), None, metadata);
+        start_dnd(
+            &dh,
+            &seat,
+            self,
+            SERIAL_COUNTER.next_serial(),
+            Some(start),
+            None,
+            metadata,
+        );
     }
 
     fn x_drag_is(&self, source: u32) -> bool {
-        self.x_drag.as_ref().is_some_and(|d| d.source == source && !d.dropped)
+        self.x_drag
+            .as_ref()
+            .is_some_and(|d| d.source == source && !d.dropped)
     }
 
     /// the drag moved: move the Wayland pointer (the grab tells the
@@ -1467,7 +1502,9 @@ impl State {
         if !self.x_drag_is(source) {
             return;
         }
-        let Some(d) = self.x_drag.as_mut() else { return };
+        let Some(d) = self.x_drag.as_mut() else {
+            return;
+        };
         // the drag can move over another of our windows without a new
         // XdndEnter only within one X client's windows; follow it
         d.window = window;
