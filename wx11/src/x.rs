@@ -60,6 +60,12 @@ pub enum Event {
     DndLeave(u32),
     /// it was dropped on our window, at a time (XdndDrop)
     DndDrop(u32, u32),
+    /// an X window a Wayland client drags over answered: whether it
+    /// takes the drop (XdndStatus to our source window)
+    DndTargetStatus(u32, bool),
+    /// an X window a Wayland client dropped on is done with the drop:
+    /// whether it took it (XdndFinished to our source window)
+    DndTargetFinished(u32, bool),
 }
 
 /// the selections WX11 bridges: CLIPBOARD (copy and paste) and PRIMARY
@@ -189,6 +195,14 @@ struct Xdnd {
     selection: u32,
     type_list: u32,
     action_copy: u32,
+}
+
+/// what is under the pointer during a drag: its root position, and the
+/// innermost window there that takes drops, with its XDND version
+pub struct DndHit {
+    pub x: i32,
+    pub y: i32,
+    pub target: Option<(u32, u32)>,
 }
 
 /// the XDND version WX11 speaks
@@ -866,6 +880,117 @@ impl XSide {
         win
     }
 
+    /// During a drag from a Wayland client: where the pointer is on the
+    /// root window, and the innermost window under it that takes XDND
+    /// drops (has XdndAware), with that window's version. Our own
+    /// windows are among them.
+    pub fn dnd_target_under_pointer(&self) -> Option<DndHit> {
+        let p = self.conn.query_pointer(self.root).ok()?.reply().ok()?;
+        let (rx, ry) = (p.root_x as i32, p.root_y as i32);
+        let mut found = None;
+        let mut win = p.child;
+        // the window manager's frame, then the client window inside it
+        for _ in 0..16 {
+            if win == x11rb::NONE {
+                break;
+            }
+            let aware = self
+                .conn
+                .get_property(false, win, self.xdnd.aware, AtomEnum::ATOM, 0, 1)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .and_then(|r| r.value32().and_then(|mut v| v.next()));
+            if let Some(version) = aware {
+                found = Some((win, version));
+                break;
+            }
+            win = self
+                .conn
+                .query_pointer(win)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .map_or(x11rb::NONE, |r| r.child);
+        }
+        Some(DndHit {
+            x: rx,
+            y: ry,
+            target: found,
+        })
+    }
+
+    /// root coordinates in window win
+    pub fn root_to_window(&self, win: u32, x: i32, y: i32) -> Option<(f64, f64)> {
+        let r = self
+            .conn
+            .translate_coordinates(self.root, win, x as i16, y as i16)
+            .ok()?
+            .reply()
+            .ok()?;
+        Some((r.dst_x as f64, r.dst_y as f64))
+    }
+
+    /// an XDND message from our source window (sel_win) to a target
+    fn xdnd_to_target(&self, target: u32, type_: u32, data: [u32; 5]) {
+        let event = x11rb::protocol::xproto::ClientMessageEvent::new(32, target, type_, data);
+        let _ = self
+            .conn
+            .send_event(false, target, EventMask::NO_EVENT, event);
+    }
+
+    /// a Wayland client's drag came over X window target: offer types
+    /// (MIME types or X targets) from our source window
+    pub fn dnd_source_enter(&self, target: u32, version: u32, types: &[String]) {
+        let atoms: Vec<u32> = types
+            .iter()
+            .map(|t| self.atom(t))
+            .filter(|&a| a != 0)
+            .collect();
+        let _ = self.conn.change_property32(
+            PropMode::REPLACE,
+            self.sel_win,
+            self.xdnd.type_list,
+            AtomEnum::ATOM,
+            &atoms,
+        );
+        let mut first = [0u32; 3];
+        for (slot, a) in first.iter_mut().zip(&atoms) {
+            *slot = *a;
+        }
+        let version = version.min(XDND_VERSION);
+        let more = u32::from(atoms.len() > 3);
+        self.xdnd_to_target(
+            target,
+            self.xdnd.enter,
+            [
+                self.sel_win,
+                (version << 24) | more,
+                first[0],
+                first[1],
+                first[2],
+            ],
+        );
+    }
+
+    /// the drag moved to x, y on the root window, over target
+    pub fn dnd_source_position(&self, target: u32, x: i32, y: i32, time: u32) {
+        let xy = ((x as u32 & 0xffff) << 16) | (y as u32 & 0xffff);
+        self.xdnd_to_target(
+            target,
+            self.xdnd.position,
+            [self.sel_win, 0, xy, time, self.xdnd.action_copy],
+        );
+    }
+
+    /// the drag left target
+    pub fn dnd_source_leave(&self, target: u32) {
+        self.xdnd_to_target(target, self.xdnd.leave, [self.sel_win, 0, 0, 0, 0]);
+    }
+
+    /// the drag was dropped on target; it fetches XdndSelection from us
+    pub fn dnd_source_drop(&self, target: u32, time: u32) {
+        self.xdnd_to_target(target, self.xdnd.drop, [self.sel_win, 0, time, 0, 0]);
+    }
+
     /// an XDND message to the drag's source window
     fn xdnd_send(&self, source: u32, type_: u32, data: [u32; 5]) {
         let event = x11rb::protocol::xproto::ClientMessageEvent::new(32, source, type_, data);
@@ -1088,6 +1213,23 @@ impl XSide {
                 XEvent::ClientMessage(m) if m.format == 32 && m.type_ == self.xdnd.drop => {
                     let d = m.data.as_data32();
                     out.push(Event::DndDrop(d[0], d[2]))
+                }
+                // answers to drags WX11 makes on behalf of a Wayland client
+                XEvent::ClientMessage(m)
+                    if m.format == 32
+                        && m.window == self.sel_win
+                        && m.type_ == self.xdnd.status =>
+                {
+                    let d = m.data.as_data32();
+                    out.push(Event::DndTargetStatus(d[0], d[1] & 1 != 0))
+                }
+                XEvent::ClientMessage(m)
+                    if m.format == 32
+                        && m.window == self.sel_win
+                        && m.type_ == self.xdnd.finished =>
+                {
+                    let d = m.data.as_data32();
+                    out.push(Event::DndTargetFinished(d[0], d[1] & 1 != 0))
                 }
                 XEvent::ClientMessage(m)
                     if m.type_ == self.wm_protocols

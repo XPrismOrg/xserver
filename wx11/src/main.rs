@@ -21,6 +21,7 @@ mod x;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::os::fd::AsFd as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -46,6 +47,7 @@ use smithay::reexports::wayland_server::backend::{ClientData, ClientId, Disconne
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use smithay::reexports::wayland_server::protocol::wl_callback::WlCallback;
 use smithay::reexports::wayland_server::protocol::wl_data_device_manager::DndAction;
+use smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource;
 use smithay::reexports::wayland_server::protocol::wl_seat::WlSeat;
 use smithay::reexports::wayland_server::protocol::wl_shm;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -59,8 +61,8 @@ use smithay::wayland::compositor::{
 use smithay::wayland::output::{OutputHandler, OutputManagerState};
 use smithay::wayland::selection::data_device::{
     clear_data_device_selection, request_data_device_client_selection, set_data_device_focus,
-    set_data_device_selection, start_dnd, ClientDndGrabHandler, DataDeviceHandler, DataDeviceState,
-    ServerDndGrabHandler, SourceMetadata,
+    set_data_device_selection, start_dnd, with_source_metadata, ClientDndGrabHandler,
+    DataDeviceHandler, DataDeviceState, ServerDndGrabHandler, SourceMetadata,
 };
 use smithay::wayland::selection::primary_selection::{
     clear_primary_selection, request_primary_client_selection, set_primary_focus,
@@ -125,6 +127,24 @@ struct XDrag {
     dropped: bool,
 }
 
+/// A Wayland client's drag (wl_data_device.start_drag), followed by WX11
+/// while it is over X windows: Smithay only knows Wayland surfaces. Over
+/// one of our windows Smithay shows it to that window's client; over
+/// another X client's window WX11 is the XDND source, from the
+/// connection of the dragging client.
+struct WlDrag {
+    source: WlDataSource,
+    conn: Rc<XSide>,
+    /// the source's MIME types, offered as XDND types
+    mimes: Vec<String>,
+    /// the X window (not ours) it is over, and whether that takes it
+    target: Option<(u32, bool)>,
+    /// dropped on target: the button release, held back from Smithay
+    /// until the target is done (XdndFinished), since Smithay cancels a
+    /// drop that is not on a Wayland surface
+    held: Option<(u8, u32)>,
+}
+
 pub struct State {
     dh: DisplayHandle,
     compositor: CompositorState,
@@ -161,6 +181,7 @@ pub struct State {
     popups: HashMap<Id, Popup>,
     start: Instant,
     x_drag: Option<XDrag>,
+    wl_drag: Option<WlDrag>,
 }
 
 #[derive(Default)]
@@ -789,6 +810,9 @@ impl State {
     }
 
     fn pointer_motion(&mut self, window: u32, x: f64, y: f64, time: u32) {
+        if self.wl_drag.is_some() {
+            return self.wl_drag_motion(time);
+        }
         // during a popup's grab, X reports motion anywhere relative to the
         // popup: outside its area the pointer is on no surface of ours
         let inside = self
@@ -939,6 +963,9 @@ impl State {
                     if pressed && self.dismiss_popups_on_click(win, bx, by) {
                         return;
                     }
+                    if !pressed && self.wl_drag_release(button, time) {
+                        return;
+                    }
                     if self.surface_for_window(win).is_some() {
                         self.pointer_button(button, pressed, time)
                     }
@@ -977,6 +1004,12 @@ impl State {
                 }
                 x::Event::DndLeave(source) => self.x_drag_leave(source),
                 x::Event::DndDrop(source, time) => self.x_drag_drop(source, time),
+                x::Event::DndTargetStatus(target, accepted) => {
+                    self.wl_drag_status(conn, target, accepted)
+                }
+                x::Event::DndTargetFinished(target, accepted) => {
+                    self.wl_drag_finished(conn, target, accepted)
+                }
                 x::Event::Expose(win) => self.repaint(win),
                 x::Event::Resized(win, w, h) => {
                     if let Some(t) = self.toplevel_for_window(win) {
@@ -1173,7 +1206,14 @@ impl State {
             Sel::Primary => {
                 request_primary_client_selection(&self.seat, mime, writer.into()).is_ok()
             }
-            Sel::Dnd => false,
+            // a Wayland client's drag, dropped on an X window
+            Sel::Dnd => match self.wl_drag.as_ref() {
+                Some(d) if Rc::ptr_eq(&d.conn, conn) => {
+                    d.source.send(mime, writer.as_fd());
+                    true
+                }
+                _ => false,
+            },
         };
         if !asked {
             return conn.answer_clipboard(&req, None);
@@ -1373,7 +1413,251 @@ impl DataDeviceHandler for State {
     }
 }
 
-impl ClientDndGrabHandler for State {}
+impl State {
+    /// the X connection a Wayland client's drag goes out from, as for its
+    /// copies (clipboard_conn): a sandboxed client's own, WX11's otherwise
+    fn drag_conn(&mut self, source: &WlDataSource) -> Option<Rc<XSide>> {
+        let client = source.client()?;
+        let sandboxed = client
+            .get_data::<ClientState>()
+            .is_some_and(|c| c.sandbox.is_some());
+        if sandboxed && self.sandbox_display.is_some() {
+            return self.clients.get(&client.id()).map(|(c, _)| c.clone());
+        }
+        Some(self.x.clone())
+    }
+
+    /// the pointer moved during a Wayland client's drag. X reports the
+    /// motion relative to the window the drag started in, wherever the
+    /// pointer is, so look up what is under it.
+    fn wl_drag_motion(&mut self, time: u32) {
+        let Some(conn) = self.wl_drag.as_ref().map(|d| d.conn.clone()) else {
+            return;
+        };
+        let Some(x::DndHit {
+            x: rx,
+            y: ry,
+            target: hit,
+        }) = conn.dnd_target_under_pointer()
+        else {
+            return;
+        };
+        // over one of our windows: Smithay shows the drag to its client
+        let ours = hit.and_then(|(w, _)| self.surface_for_window(w).map(|s| (w, s)));
+        let mut focus = None;
+        let mut location = (rx as f64, ry as f64);
+        if let Some((w, root)) = &ours {
+            if let Some((lx, ly)) = conn.root_to_window(*w, rx, ry) {
+                let (s, (ox, oy)) = surface_under(root, lx, ly);
+                focus = Some((s, (ox as f64, oy as f64).into()));
+                location = (lx, ly);
+            }
+        }
+        self.wl_drag_over_x(hit.filter(|_| ours.is_none()), rx, ry, time);
+        let pointer = self.pointer.clone();
+        pointer.motion(
+            self,
+            focus,
+            &MotionEvent {
+                location: location.into(),
+                serial: SERIAL_COUNTER.next_serial(),
+                time,
+            },
+        );
+        pointer.frame(self);
+    }
+
+    /// the drag is over X window target (not ours; None: no drop target):
+    /// XdndEnter, XdndPosition and XdndLeave as it moves
+    fn wl_drag_over_x(&mut self, target: Option<(u32, u32)>, x: i32, y: i32, time: u32) {
+        let Some(d) = self.wl_drag.as_mut() else {
+            return;
+        };
+        // XDND before version 3 differs; we speak 3 to 5
+        let target = target.filter(|&(_, version)| version >= 3);
+        let old = d.target.map(|(w, _)| w);
+        if let Some(w) = old.filter(|&w| Some(w) != target.map(|(t, _)| t)) {
+            d.conn.dnd_source_leave(w);
+            d.target = None;
+        }
+        let Some((w, version)) = target else {
+            d.conn.flush();
+            return;
+        };
+        if d.target.is_none() {
+            // X clients ask for text by X names as well
+            let mut types = d.mimes.clone();
+            if d.mimes.iter().any(|m| x::is_text(m)) {
+                for t in ["UTF8_STRING", "STRING", "TEXT"] {
+                    if !types.iter().any(|m| m == t) {
+                        types.push(t.to_string());
+                    }
+                }
+            }
+            // the target fetches the drop from XdndSelection
+            d.conn.own_clipboard(Sel::Dnd);
+            d.conn.dnd_source_enter(w, version, &types);
+            d.target = Some((w, false));
+            let held = (d.mimes.clone(), d.conn.clone());
+            d.conn.dnd_source_position(w, x, y, time);
+            d.conn.flush();
+            self.wayland_selection.insert(Sel::Dnd, held);
+            return;
+        }
+        d.conn.dnd_source_position(w, x, y, time);
+        d.conn.flush();
+    }
+
+    /// the X window under the drag answered a position
+    fn wl_drag_status(&mut self, conn: &Rc<XSide>, target: u32, accepted: bool) {
+        let Some(d) = self.wl_drag.as_mut() else {
+            return;
+        };
+        if !Rc::ptr_eq(&d.conn, conn) || d.target.map(|(w, _)| w) != Some(target) {
+            return;
+        }
+        d.target = Some((target, accepted));
+        // so the client can show whether a drop would be taken
+        d.source
+            .target(accepted.then(|| d.mimes.first().cloned()).flatten());
+        if d.source.version() >= 3 {
+            d.source.action(if accepted {
+                DndAction::Copy
+            } else {
+                DndAction::empty()
+            });
+        }
+    }
+
+    /// A button went up during the drag. Over an X window that takes the
+    /// drop, it is dropped there and the release is held back from
+    /// Smithay until that window is done (true: held back).
+    fn wl_drag_release(&mut self, button: u8, time: u32) -> bool {
+        let Some(d) = self.wl_drag.as_mut() else {
+            return false;
+        };
+        if d.held.is_some() {
+            return true;
+        }
+        let Some((w, accepted)) = d.target else {
+            return false;
+        };
+        if !accepted {
+            // Smithay cancels the drag
+            d.conn.dnd_source_leave(w);
+            d.target = None;
+            d.conn.flush();
+            return false;
+        }
+        d.conn.dnd_source_drop(w, time);
+        d.conn.flush();
+        d.held = Some((button, time));
+        // a target that never says it is done: the drop failed
+        use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+        let source = d.source.clone();
+        let added = self.handle.insert_source(
+            Timer::from_duration(clipboard_stall()),
+            move |_, _, state| {
+                if state
+                    .wl_drag
+                    .as_ref()
+                    .is_some_and(|d| d.source == source && d.held.is_some())
+                {
+                    state.wl_drag_complete(false);
+                }
+                TimeoutAction::Drop
+            },
+        );
+        if let Err(e) = added {
+            eprintln!("wx11: drag: {e}");
+        }
+        true
+    }
+
+    /// the X window the drag was dropped on is done with it (XdndFinished)
+    fn wl_drag_finished(&mut self, conn: &Rc<XSide>, target: u32, accepted: bool) {
+        if self.wl_drag.as_ref().is_some_and(|d| {
+            Rc::ptr_eq(&d.conn, conn)
+                && d.held.is_some()
+                && d.target.map(|(w, _)| w) == Some(target)
+        }) {
+            self.wl_drag_complete(accepted);
+        }
+    }
+
+    /// end a drop on an X window: tell the source how it went, then give
+    /// Smithay the held-back release, which ends its grab
+    fn wl_drag_complete(&mut self, accepted: bool) {
+        let Some(d) = self.wl_drag.as_mut() else {
+            return;
+        };
+        let Some((button, time)) = d.held.take() else {
+            return;
+        };
+        if accepted && d.source.version() >= 3 {
+            d.source.dnd_drop_performed();
+            d.source.dnd_finished();
+        }
+        // dropped: no XdndLeave after that
+        d.target = None;
+        // Smithay sees no Wayland target and sends cancelled as well; a
+        // client that got dnd_finished has destroyed the source by then
+        self.pointer_button(button, false, time);
+        self.wl_drag_end();
+    }
+
+    fn wl_drag_end(&mut self) {
+        let Some(d) = self.wl_drag.take() else {
+            return;
+        };
+        if let Some((w, _)) = d.target {
+            d.conn.dnd_source_leave(w);
+        }
+        if self
+            .wayland_selection
+            .get(&Sel::Dnd)
+            .is_some_and(|(_, c)| Rc::ptr_eq(c, &d.conn))
+        {
+            self.wayland_selection.remove(&Sel::Dnd);
+            d.conn.disown_clipboard(Sel::Dnd);
+        }
+        d.conn.flush();
+    }
+}
+
+/// a Wayland client's drag (see WlDrag)
+impl ClientDndGrabHandler for State {
+    fn started(
+        &mut self,
+        source: Option<WlDataSource>,
+        _icon: Option<WlSurface>,
+        _seat: Seat<Self>,
+    ) {
+        self.wl_drag_end();
+        // without a source the drag stays within the client
+        let Some(source) = source else {
+            return;
+        };
+        let Some(conn) = self.drag_conn(&source) else {
+            return;
+        };
+        let mimes = with_source_metadata(&source, |m| m.mime_types.clone()).unwrap_or_default();
+        self.wl_drag = Some(WlDrag {
+            source,
+            conn,
+            mimes,
+            target: None,
+            held: None,
+        });
+    }
+
+    fn dropped(&mut self, _target: Option<WlSurface>, _validated: bool, _seat: Seat<Self>) {
+        // a drop on an X window ends here only once it is over
+        if self.wl_drag.as_ref().is_some_and(|d| d.held.is_none()) {
+            self.wl_drag_end();
+        }
+    }
+}
 
 /// the Wayland client under an X client's drag (see XDrag)
 impl ServerDndGrabHandler for State {
@@ -1886,6 +2170,7 @@ fn main() {
         wayland_selection: HashMap::new(),
         x_offer: HashMap::new(),
         x_drag: None,
+        wl_drag: None,
         to_wayland: HashMap::new(),
         primary_selection: PrimarySelectionState::new::<State>(&dh),
         keyboard,

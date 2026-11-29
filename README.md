@@ -279,8 +279,7 @@ Not yet done or not yet tested:
 - **Display:** HDR and wide-gamut output on a real monitor; scanout of
   16-bit floating point framebuffers; direct scanout of a window that
   covers only one of several monitors; GPU hotplug on real hardware.
-- **WX11:** zero-copy buffers (dma-buf and Present), touch, and drag
-  and drop from Wayland applications into X ones.
+- **WX11:** zero-copy buffers (dma-buf and Present), and touch.
 - **Platform layer:** session and device handling (the interface exists,
   without backends).
 
