@@ -1213,12 +1213,23 @@ def _drag_out(xserver, c, inp, to_x, to_y):
     inp.fake(MOTION_NOTIFY, x=to_x, y=to_y)
 
 
+def _reach(target, inp, x, y):
+    """the drag's XdndPosition at target: "drag started" is printed once
+    the client sent it, so motion may reach WX11 before the drag does;
+    move again until the drag arrives"""
+    for i in range(10):
+        if target.run("XdndPosition", timeout=0.5):
+            return True
+        inp.fake(MOTION_NOTIFY, x=x + i % 2, y=y)
+    return False
+
+
 def test_wayland_drag_drops_in_x(xserver, client):
     c, win = _shown(xserver, client, "dragging", "--drag", "dragged from Wayland ✓")
     target = XDropTarget(xserver, 200, 0)
     inp = Input(xserver)
     _drag_out(xserver, c, inp, 250, 50)
-    assert target.run("XdndPosition"), f"no XDND position over the X window: {target.heard}"
+    assert _reach(target, inp, 250, 50), f"no XDND position over the X window: {target.heard}"
     assert target.enter[1] >> 24 == 5
     assert "UTF8_STRING" in target.types() and "text/plain;charset=utf-8" in target.types()
     c.wait_for("drag target text/plain;charset=utf-8")
@@ -1238,7 +1249,7 @@ def test_wayland_drag_refused_by_x(xserver, client):
     target = XDropTarget(xserver, 200, 0, accept=False)
     inp = Input(xserver)
     _drag_out(xserver, c, inp, 250, 50)
-    assert target.run("XdndPosition"), f"no XDND position: {target.heard}"
+    assert _reach(target, inp, 250, 50), f"no XDND position: {target.heard}"
     time.sleep(0.2)                 # the refusal reaches WX11
     inp.fake(BUTTON_RELEASE, 1)
     c.wait_for("drag cancelled")
@@ -1262,7 +1273,7 @@ def test_wayland_drag_passes_over_x(xserver, client):
     target = XDropTarget(xserver, 200, 0)
     inp = Input(xserver)
     _drag_out(xserver, src, inp, 250, 50)
-    assert target.run("XdndPosition"), f"no XDND position: {target.heard}"
+    assert _reach(target, inp, 250, 50), f"no XDND position: {target.heard}"
     inp.fake(MOTION_NOTIFY, x=120, y=220)
     assert target.run("XdndLeave"), f"no XdndLeave: {target.heard}"
     dst.wait_for("drag enter text/plain;charset=utf-8")
