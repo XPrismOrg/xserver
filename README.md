@@ -280,8 +280,10 @@ Not yet done or not yet tested:
   16-bit floating point framebuffers; direct scanout of a window that
   covers only one of several monitors; GPU hotplug on real hardware.
 - **WX11:** zero-copy buffers (dma-buf and Present), and touch.
-- **Platform layer:** session and device handling (the interface exists,
-  without backends).
+- **Platform layer:** the session (libseat) and device (udev; `/dev` on
+  the BSDs) modules are written and tested, but the server does not use
+  them yet; device hotplug on the BSDs and dropping privileges
+  (Landlock, pledge) are not written.
 
 The protocols XPrism adds (X-NAMESPACE 1.2, XPRISM-SCENE 0.4,
 XPRISM-COLOR 0.3) may still change before they reach version 1.0, apart
