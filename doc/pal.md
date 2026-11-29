@@ -36,14 +36,14 @@ expected to work on SchOS.
 | identity | Credentials of the peer of a socket: uid, gid, pid, Linux pidfd, Solaris zone | Implemented for all platforms (`os/pal/identity.c`) |
 | process | Information about a peer process (command line, sandbox hint), used for logging and for classifying unlabeled clients | Command lines on all platforms (`os/pal/<os>/cmdline.c`); sandbox hints on Linux |
 | platform | The OS and input backend the build targets | Implemented |
-| session | Opening DRM and input devices without root, VT and session switching | Interface only, stub backend |
+| session | Opening DRM and input devices without root, VT and session switching | libseat (seatd or logind) where the build finds it (`os/pal/libseat/session.c`); stub otherwise |
 | devices | Enumerating GPUs and input devices, hotplug | udev on Linux (enumeration, seats, boot display, hotplug); `/dev` nodes elsewhere (enumeration only) |
 | restrict | Dropping privileges the server no longer needs | Interface only, no-op backend |
 
 ## Backends
 
-The identity and process hint columns are implemented, and so is the
-Linux devices backend (`os/pal/linux/devices.c`, udev). The other
+The identity and process hint columns are implemented, the session
+column wherever libseat is available, and the Linux devices backend (`os/pal/linux/devices.c`, udev). The other
 platforms enumerate devices from their nodes in `/dev`
 (`os/pal/generic/devices.c`: `/dev/dri/cardN`, `/dev/input/eventN`,
 `/dev/wsmouseN`, `/dev/wskbdN`), without hotplug, seats or the boot

@@ -24,9 +24,17 @@ srcs_pal = [
     'pal/identity.c',
     'pal/platform.c',
     'pal/process.c',
-    'pal/stub/session.c',
+    'pal/stub/restrict.c',
 ]
 pal_deps = []
+
+# session: libseat (seatd or logind) where available
+if seat_libseat_dep.found()
+    srcs_pal += 'pal/libseat/session.c'
+    pal_deps += seat_libseat_dep
+else
+    srcs_pal += 'pal/stub/session.c'
+endif
 
 # devices: udev on Linux, the nodes in /dev elsewhere
 if pal_system == 'linux' and udev_dep.found()

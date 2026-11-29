@@ -14,7 +14,7 @@
  *   identity   implemented   os/pal/identity.h (peer_identity_*)
  *   process    implemented   pal_process_*        (sandbox hints: Linux)
  *   platform   implemented   pal_platform_*
- *   session    interface     pal_session_*        (stub backend)
+ *   session    implemented   pal_session_*        (libseat; stub without)
  *   devices    implemented   pal_device_*         (udev on Linux; /dev
  *                                                    nodes elsewhere, no
  *                                                    hotplug yet)
@@ -127,6 +127,7 @@ struct pal_session_callbacks {
  */
 int pal_session_open(const struct pal_session_callbacks *cb, void *data,
                      struct pal_session **out);
+/* (the session may become active only later: wait for activate()) */
 
 void pal_session_close(struct pal_session *s);
 
@@ -135,8 +136,10 @@ const char *pal_session_seat(struct pal_session *s);
 
 /**
  * Open a device node (DRM card, input event device) for the session.
+ * The session must be active (activate() called).
  * @return an fd (>= 0) or a negative errno; *device_id identifies it for
- *         pal_session_close_device()
+ *         pal_session_close_device(). The caller closes the fd itself,
+ *         after pal_session_close_device().
  */
 int pal_session_open_device(struct pal_session *s, const char *path, int *device_id);
 
