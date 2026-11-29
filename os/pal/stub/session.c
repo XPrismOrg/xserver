@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT OR X11
  *
- * PAL session/devices/restrict: stub backend, until the real
- * backends (libseat, logind, udev, devd, hotplug(4), pledge, Landlock)
- * land. Everything reports "not supported"; restrict does nothing.
+ * PAL session/restrict: stub backend, until the real backends
+ * (libseat, logind, pledge, Landlock) land. The session reports "not
+ * supported"; restrict does nothing.
  */
 #include <dix-config.h>
 
@@ -56,32 +56,6 @@ pal_session_switch(struct pal_session *s, int vt)
     (void) s;
     (void) vt;
     return -ENOTSUP;
-}
-
-int
-pal_device_enumerate(enum pal_device_class cls, pal_device_proc found, void *data)
-{
-    (void) cls;
-    (void) found;
-    (void) data;
-    return -ENOTSUP;
-}
-
-int
-pal_device_monitor_start(pal_device_proc added, pal_device_proc removed,
-                         void *data, struct pal_device_monitor **out)
-{
-    (void) added;
-    (void) removed;
-    (void) data;
-    *out = NULL;
-    return -ENOTSUP;
-}
-
-void
-pal_device_monitor_stop(struct pal_device_monitor *m)
-{
-    (void) m;
 }
 
 int

@@ -25,4 +25,13 @@ int pal_backend_procfs_cmdline(pid_t pid, char **cmdname, char **cmdargs);
 /* is the process behind @p pidfd still alive? false if unknown */
 bool pal_backend_pidfd_alive(int pidfd);
 
+struct pal_device_monitor;
+
+/* tests: run the device @p syspath (Linux: a /sys path) through
+   monitor @p m as if udev had reported @p action ("add", "remove") for
+   it. 1 if a callback ran, 0 if the device is of no interest, or a
+   negative errno (-ENOTSUP without udev) */
+int pal_backend_device_event(struct pal_device_monitor *m, const char *syspath,
+                             const char *action);
+
 #endif /* XSERVER_OS_PAL_BACKEND_H */

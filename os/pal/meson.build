@@ -26,6 +26,15 @@ srcs_pal = [
     'pal/process.c',
     'pal/stub/session.c',
 ]
+pal_deps = []
+
+# devices: udev on Linux, the nodes in /dev elsewhere
+if pal_system == 'linux' and udev_dep.found()
+    srcs_pal += 'pal/linux/devices.c'
+    pal_deps += udev_dep
+else
+    srcs_pal += 'pal/generic/devices.c'
+endif
 
 # sandbox hints and pidfds
 if pal_system == 'linux'
