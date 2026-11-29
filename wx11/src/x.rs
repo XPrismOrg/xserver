@@ -97,6 +97,10 @@ pub enum ClipboardTarget {
     Other,
 }
 
+/// an INCR transfer coming in: the selection, the target asked for and
+/// the data so far
+type Incoming = (Sel, String, Vec<u8>);
+
 /// a large answer to an X client, given in chunks (ICCCM 2.7.2, INCR):
 /// the next chunk goes when the client deletes the property
 struct Outgoing {
@@ -162,7 +166,7 @@ pub struct XSide {
     incr: u32,
     /// INCR transfers coming in (ICCCM 2.7.2): by property, the selection
     /// and the chunks so far
-    incoming: RefCell<HashMap<u32, (Sel, String, Vec<u8>)>>,
+    incoming: RefCell<HashMap<u32, Incoming>>,
     /// INCR transfers going out: by requestor window and property
     outgoing: RefCell<HashMap<(u32, u32), Outgoing>>,
     /// atoms by name and names by atom, as interned so far
@@ -881,7 +885,11 @@ impl XSide {
     /// the drop on window is over (taken or not)
     pub fn dnd_finished(&self, window: u32, source: u32, accepted: bool) {
         let action = if accepted { self.xdnd.action_copy } else { 0 };
-        self.xdnd_send(source, self.xdnd.finished, [window, u32::from(accepted), action, 0, 0]);
+        self.xdnd_send(
+            source,
+            self.xdnd.finished,
+            [window, u32::from(accepted), action, 0, 0],
+        );
     }
 
     /// the types an XdndEnter offers: up to three in the message, or all
@@ -897,7 +905,10 @@ impl XSide {
         } else {
             data[2..].to_vec()
         };
-        atoms.into_iter().filter_map(|a| self.atom_name(a)).collect()
+        atoms
+            .into_iter()
+            .filter_map(|a| self.atom_name(a))
+            .collect()
     }
 
     pub fn set_title(&self, win: u32, title: &str) {
@@ -1004,8 +1015,10 @@ impl XSide {
                     match got {
                         Some((_, v)) if n.target == self.targets => {
                             let names = v
-                                .chunks_exact(4)
-                                .map(|b| u32::from_ne_bytes([b[0], b[1], b[2], b[3]]))
+                                .as_chunks::<4>()
+                                .0
+                                .iter()
+                                .map(|b| u32::from_ne_bytes(*b))
                                 .filter_map(|a| self.atom_name(a))
                                 .collect();
                             out.push(Event::ClipboardTargets(which, Some(names)));
