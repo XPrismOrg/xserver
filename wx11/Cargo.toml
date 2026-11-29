@@ -9,11 +9,14 @@ publish = false
 [dependencies]
 # protocol handling only: no renderer or backend, the X server is the backend
 smithay = { version = "0.7", default-features = false, features = ["wayland_frontend"] }
-x11rb = { version = "0.13", features = ["xfixes"] }   # xfixes: clipboard owner changes
+# xfixes: clipboard owner changes; dri3, present: dma-buf buffers
+x11rb = { version = "0.13", features = ["xfixes", "dri3", "present"] }
 # its xauth lookup, for socket-path displays (see x.rs)
 x11rb-protocol = "0.13"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+# wx11-test-client: DRM dumb buffers as dma-bufs
+libc = "0.2"
 
 [profile.release]
 lto = "thin"

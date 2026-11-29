@@ -66,6 +66,8 @@ pub enum Event {
     /// an X window a Wayland client dropped on is done with the drop:
     /// whether it took it (XdndFinished to our source window)
     DndTargetFinished(u32, bool),
+    /// the X server is done with a presented pixmap (PresentIdleNotify)
+    PresentIdle(u32),
 }
 
 /// the selections WX11 bridges: CLIPBOARD (copy and paste) and PRIMARY
@@ -145,6 +147,9 @@ fn connect_path(
 
 pub struct XSide {
     conn: RustConnection,
+    /// DRI3 1.2 and Present 1.2: dma-buf buffers become pixmaps, shown
+    /// with PresentPixmap
+    gpu: bool,
     root: u32,
     depth: u8,
     visual: u32,
@@ -314,7 +319,9 @@ impl XSide {
                 )?;
             }
         }
+        let gpu = Self::has_dri3_present(&conn);
         Ok(XSide {
+            gpu,
             conn,
             root,
             depth,
@@ -345,6 +352,141 @@ impl XSide {
     }
 
     /// the window this connection owns and requests selections with
+    /// DRI3 1.2 (PixmapFromBuffers with modifiers) and Present 1.2; an
+    /// XPrism namespace may hide them from a confined client
+    fn has_dri3_present(conn: &RustConnection) -> bool {
+        use x11rb::protocol::{dri3, present};
+        let has = |name| conn.extension_information(name).ok().flatten().is_some();
+        if !has(dri3::X11_EXTENSION_NAME) || !has(present::X11_EXTENSION_NAME) {
+            return false;
+        }
+        let dri3 = dri3::ConnectionExt::dri3_query_version(conn, 1, 2)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .is_some_and(|r| (r.major_version, r.minor_version) >= (1, 2));
+        let present = present::ConnectionExt::present_query_version(conn, 1, 2)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .is_some_and(|r| (r.major_version, r.minor_version) >= (1, 2));
+        dri3 && present
+    }
+
+    /// whether win was made with the ARGB visual (depth 32)
+    pub fn is_deep(&self, win: u32) -> bool {
+        self.deep.borrow().contains(&win)
+    }
+
+    /// whether dma-buf buffers can be shown through this connection
+    pub fn has_gpu(&self) -> bool {
+        self.gpu
+    }
+
+    /// The format modifiers the X server takes for pixmaps of depth (24:
+    /// xrgb8888, 32: argb8888) at 32 bits per pixel; empty if it names
+    /// none (then only the implicit modifier), None without DRI3 or
+    /// without an ARGB visual for 32.
+    pub fn dmabuf_modifiers(&self, depth: u8) -> Option<Vec<u64>> {
+        use x11rb::protocol::dri3::ConnectionExt as _;
+        if !self.gpu || (depth == 32 && self.argb.is_none()) {
+            return None;
+        }
+        let r = self
+            .conn
+            .dri3_get_supported_modifiers(self.root, depth, 32)
+            .ok()?
+            .reply()
+            .ok()?;
+        let mut mods = r.window_modifiers;
+        for m in r.screen_modifiers {
+            if !mods.contains(&m) {
+                mods.push(m);
+            }
+        }
+        Some(mods)
+    }
+
+    /// A pixmap of depth (24 or 32) over a client's dma-buf: planes are
+    /// (fd, stride, offset). None if the X server refuses it.
+    pub fn import_dmabuf(
+        &self,
+        w: u32,
+        h: u32,
+        depth: u8,
+        modifier: u64,
+        planes: &[(std::os::fd::BorrowedFd<'_>, u32, u32)],
+    ) -> Option<u32> {
+        use x11rb::protocol::dri3::ConnectionExt as _;
+        if !self.gpu || planes.is_empty() || planes.len() > 4 || w > 32767 || h > 32767 {
+            return None;
+        }
+        let mut fds = Vec::new();
+        let mut layout = [(0u32, 0u32); 4];
+        for (i, (fd, stride, offset)) in planes.iter().enumerate() {
+            fds.push(fd.try_clone_to_owned().ok()?);
+            layout[i] = (*stride, *offset);
+        }
+        let pixmap = self.conn.generate_id().ok()?;
+        let [(s0, o0), (s1, o1), (s2, o2), (s3, o3)] = layout;
+        self.conn
+            .dri3_pixmap_from_buffers(
+                pixmap, self.root, w as u16, h as u16, s0, o0, s1, o1, s2, o2, s3, o3, depth, 32,
+                modifier, fds,
+            )
+            .ok()?
+            .check()
+            .ok()?;
+        Some(pixmap)
+    }
+
+    pub fn free_pixmap(&self, pixmap: u32) {
+        let _ = self.conn.free_pixmap(pixmap);
+    }
+
+    /// show pixmap in window (PresentPixmap); PresentIdle with serial
+    /// says when the pixmap may be drawn into again
+    pub fn present(&self, window: u32, pixmap: u32, serial: u32) {
+        use x11rb::protocol::present::ConnectionExt as _;
+        let _ = self.conn.present_pixmap(
+            window,
+            pixmap,
+            serial,
+            x11rb::NONE,
+            x11rb::NONE,
+            0,
+            0,
+            x11rb::NONE,
+            x11rb::NONE,
+            x11rb::NONE,
+            0,
+            0,
+            0,
+            0,
+            &[],
+        );
+    }
+
+    /// a pixmap's pixels (BGRA rows), as put_image takes them
+    pub fn pixmap_pixels(&self, pixmap: u32, w: u32, h: u32) -> Option<Vec<u8>> {
+        let r = self
+            .conn
+            .get_image(ImageFormat::Z_PIXMAP, pixmap, 0, 0, w as u16, h as u16, !0)
+            .ok()?
+            .reply()
+            .ok()?;
+        (r.data.len() >= (w * h * 4) as usize).then_some(r.data)
+    }
+
+    /// copy a pixmap into window (an Expose repaint)
+    pub fn copy_pixmap(&self, pixmap: u32, window: u32, w: u32, h: u32) {
+        let gc = match self.argb {
+            Some((_, _, gc32)) if self.deep.borrow().contains(&window) => gc32,
+            _ => self.gc,
+        };
+        let _ = self
+            .conn
+            .copy_area(pixmap, window, gc, 0, 0, 0, 0, w as u16, h as u16);
+    }
+
     pub fn sel_win(&self) -> u32 {
         self.sel_win
     }
@@ -838,6 +980,15 @@ impl XSide {
             AtomEnum::ATOM,
             &[self.wm_delete_window],
         );
+        // when a presented dma-buf may be drawn into again
+        if self.gpu {
+            use x11rb::protocol::present::{ConnectionExt as _, EventMask as PresentMask};
+            if let Ok(eid) = self.conn.generate_id() {
+                let _ = self
+                    .conn
+                    .present_select_input(eid, win, PresentMask::IDLE_NOTIFY);
+            }
+        }
         // WM_HINTS: flags InputHint, input True, so that window managers
         // give the window the keyboard focus
         let _ = self.conn.change_property32(
@@ -1237,6 +1388,7 @@ impl XSide {
                 {
                     out.push(Event::Close(m.window))
                 }
+                XEvent::PresentIdleNotify(e) => out.push(Event::PresentIdle(e.pixmap)),
                 // the last of a series of exposures: repaint once
                 XEvent::Expose(e) if e.count == 0 => out.push(Event::Expose(e.window)),
                 XEvent::ConfigureNotify(c) => {
