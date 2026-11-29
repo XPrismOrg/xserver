@@ -193,9 +193,7 @@ pal_cmdline_of_processes(void)
 static void
 pal_stub_modules_report_unsupported(void)
 {
-    /* until the real backends are written */
-    struct pal_session *s = (struct pal_session *) 0x1;
-    assert(pal_session_open(NULL, NULL, &s) == -ENOTSUP && s == NULL);
+    /* until the real backend is written */
     assert(pal_restrict_self(PAL_RESTRICT_RUNNING) == 0);
 }
 
@@ -355,6 +353,59 @@ pal_devices_monitor(void)
     pal_device_monitor_stop(m);
 }
 
+/* ---- session ---- */
+
+static int activated, deactivated;
+
+static void session_activate(void *data) { (void) data; activated++; }
+static void session_deactivate(void *data) { (void) data; deactivated++; }
+
+static void
+pal_session_noop_seat(void)
+{
+    static const struct pal_session_callbacks cb = {
+        .activate = session_activate,
+        .deactivate = session_deactivate,
+    };
+    struct pal_session *s = (struct pal_session *) 0x1;
+
+    /* libseat opens devices itself: no seatd or logind session, and
+       nothing a running desktop would notice */
+    setenv("LIBSEAT_BACKEND", "noop", 1);
+    if (!server_poll)
+        server_poll = ospoll_create();
+    assert(server_poll);
+
+    int ret = pal_session_open(&cb, NULL, &s);
+    if (ret == -ENOTSUP) {
+        assert(s == NULL);      /* built without libseat */
+        return;
+    }
+    assert(ret == 0 && s);
+    /* seat events come in through the server's poll loop */
+    int seat_fd = pal_backend_session_fd(s);
+    assert(seat_fd >= 0 && ospoll_data(server_poll, seat_fd) != NULL);
+    /* active now or soon */
+    for (int i = 0; i < 50 && !activated; i++)
+        ospoll_wait(server_poll, 100);
+    assert(activated == 1 && deactivated == 0);
+    assert(strcmp(pal_session_seat(s), "seat0") == 0);
+
+    int id = -2;
+    int fd = pal_session_open_device(s, "/dev/null", &id);
+    assert(fd >= 0 && id >= 0);
+    assert(write(fd, "x", 1) == 1);
+    pal_session_close_device(s, id);
+    assert(close(fd) == 0);     /* still ours to close */
+
+    id = -2;
+    assert(pal_session_open_device(s, "/nonexistent/device", &id) < 0 && id == -1);
+    assert(pal_session_switch(s, 0) == -EINVAL);
+
+    pal_session_close(s);
+    assert(ospoll_data(server_poll, seat_fd) == NULL);
+}
+
 const testfunc_t*
 pal_test(void)
 {
@@ -366,6 +417,7 @@ pal_test(void)
         pal_stub_modules_report_unsupported,
         pal_devices_enumerate,
         pal_devices_monitor,
+        pal_session_noop_seat,
         NULL,
     };
 

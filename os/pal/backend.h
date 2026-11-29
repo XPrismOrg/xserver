@@ -34,4 +34,10 @@ struct pal_device_monitor;
 int pal_backend_device_event(struct pal_device_monitor *m, const char *syspath,
                              const char *action);
 
+struct pal_session;
+
+/* tests: the fd the session's events arrive on, or a negative errno
+   (-ENOTSUP without a session backend) */
+int pal_backend_session_fd(struct pal_session *s);
+
 #endif /* XSERVER_OS_PAL_BACKEND_H */

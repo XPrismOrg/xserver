@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: MIT OR X11
  *
- * PAL session/restrict: stub backend, until the real backends
- * (libseat, logind, pledge, Landlock) land. The session reports "not
- * supported"; restrict does nothing.
+ * PAL session: stub backend, for builds without libseat. Everything
+ * reports "not supported".
  */
 #include <dix-config.h>
 
@@ -10,6 +9,7 @@
 #include <stddef.h>
 
 #include "os/pal/pal.h"
+#include "os/pal/backend.h"
 
 int
 pal_session_open(const struct pal_session_callbacks *cb, void *data,
@@ -59,8 +59,8 @@ pal_session_switch(struct pal_session *s, int vt)
 }
 
 int
-pal_restrict_self(enum pal_restrict_stage stage)
+pal_backend_session_fd(struct pal_session *s)
 {
-    (void) stage;
-    return 0;
+    (void) s;
+    return -ENOTSUP;
 }
