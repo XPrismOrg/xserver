@@ -48,7 +48,7 @@ pal_device_enumerate(enum pal_device_class cls, pal_device_proc found, void *dat
 
         struct dirent *ent;
         while ((ent = readdir(dir))) {
-            char path[256];
+            char path[sizeof(ent->d_name) + 32];
             struct stat st;
 
             if (fnmatch(device_nodes[i].pattern, ent->d_name, 0) != 0 ||

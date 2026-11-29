@@ -232,10 +232,12 @@ count_nodes(const char *dir, const char *pattern)
     if (!d)
         return 0;
     while ((ent = readdir(d))) {
-        char path[512];
+        char path[sizeof(ent->d_name) + 64];
         struct stat st;
 
-        snprintf(path, sizeof(path), "%s/%s", dir, ent->d_name);
+        /* d_name is up to 511 bytes on NetBSD */
+        if (snprintf(path, sizeof(path), "%s/%s", dir, ent->d_name) >= (int) sizeof(path))
+            continue;
         if (fnmatch(pattern, ent->d_name, 0) == 0 && !strpbrk(ent->d_name, ".-") &&
             stat(path, &st) == 0 && S_ISCHR(st.st_mode))
             n++;
@@ -341,8 +343,10 @@ pal_devices_monitor(void)
     while (d && (ent = readdir(d))) {
         if (strncmp(ent->d_name, "renderD", 7) != 0 && !strchr(ent->d_name, '-'))
             continue;
-        char syspath[300];
-        snprintf(syspath, sizeof(syspath), "/sys/class/drm/%s", ent->d_name);
+        char syspath[sizeof(ent->d_name) + 32];
+        if (snprintf(syspath, sizeof(syspath), "/sys/class/drm/%s", ent->d_name) >=
+            (int) sizeof(syspath))
+            continue;
         assert(pal_backend_device_event(m, syspath, "add") == 0);
     }
     if (d)

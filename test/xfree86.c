@@ -44,9 +44,10 @@
 #endif
 #if defined(XSERVER_PLATFORM_BUS) && defined(XSERVER_LIBPCIACCESS)
 #include "xf86Bus.h"
+#endif
+/* the loader tests run everywhere (NetBSD has no platform bus) */
 #include "loaderProcs.h"
 #include "loader.h"
-#endif
 #ifdef XSERVER_LIBPCIACCESS
 #include "xf86pciBus.h"
 #endif
