@@ -15,7 +15,9 @@
  *   process    implemented   pal_process_*        (sandbox hints: Linux)
  *   platform   implemented   pal_platform_*
  *   session    interface     pal_session_*        (stub backend)
- *   devices    interface     pal_device_*         (stub backend)
+ *   devices    implemented   pal_device_*         (udev on Linux; /dev
+ *                                                    nodes elsewhere, no
+ *                                                    hotplug yet)
  *   restrict   interface     pal_restrict_self()  (no-op backend)
  *
  * "interface" modules compile and return "not supported" until their

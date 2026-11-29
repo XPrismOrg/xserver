@@ -107,6 +107,7 @@ libxserver_os = static_library('xserver_os',
         dl_dep,
         sha1_dep,
         os_dep,
+        pal_deps,
         dependency('xau')
     ],
     c_args: os_c_args,

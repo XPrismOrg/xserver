@@ -17,8 +17,14 @@
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
+#include <dirent.h>
+#include <fnmatch.h>
 
 #include "os/pal/pal.h"
+#include "os/pal/backend.h"
+#include "os/osdep.h"
+#include "os/ospoll.h"
 #include "tests-common.h"
 
 static void
@@ -190,10 +196,163 @@ pal_stub_modules_report_unsupported(void)
     /* until the real backends are written */
     struct pal_session *s = (struct pal_session *) 0x1;
     assert(pal_session_open(NULL, NULL, &s) == -ENOTSUP && s == NULL);
-    struct pal_device_monitor *m = (struct pal_device_monitor *) 0x1;
-    assert(pal_device_monitor_start(NULL, NULL, NULL, &m) == -ENOTSUP && m == NULL);
-    assert(pal_device_enumerate(PAL_DEVICE_GPU, NULL, NULL) == -ENOTSUP);
     assert(pal_restrict_self(PAL_RESTRICT_RUNNING) == 0);
+}
+
+/* ---- devices ---- */
+
+#define MAX_SEEN 256
+
+struct seen {
+    int n, boot;
+    char node[MAX_SEEN][64];
+};
+
+static void
+record_device(const struct pal_device *d, void *data)
+{
+    struct seen *seen = data;
+    struct stat st;
+
+    assert(d->devnode && d->seat && *d->seat);
+    /* the node is what it says it is */
+    assert(stat(d->devnode, &st) == 0 && S_ISCHR(st.st_mode));
+    assert(st.st_rdev == d->devnum);
+    assert(seen->n < MAX_SEEN);
+    snprintf(seen->node[seen->n++], sizeof(seen->node[0]), "%s", d->devnode);
+    seen->boot += d->boot_display;
+}
+
+/* how many nodes in @p dir match @p pattern, without '-' or '.' */
+static int
+count_nodes(const char *dir, const char *pattern)
+{
+    DIR *d = opendir(dir);
+    struct dirent *ent;
+    int n = 0;
+
+    if (!d)
+        return 0;
+    while ((ent = readdir(d))) {
+        char path[512];
+        struct stat st;
+
+        snprintf(path, sizeof(path), "%s/%s", dir, ent->d_name);
+        if (fnmatch(pattern, ent->d_name, 0) == 0 && !strpbrk(ent->d_name, ".-") &&
+            stat(path, &st) == 0 && S_ISCHR(st.st_mode))
+            n++;
+    }
+    closedir(d);
+    return n;
+}
+
+static void
+pal_devices_enumerate(void)
+{
+    struct seen gpus = { 0 }, inputs = { 0 };
+
+    assert(pal_device_enumerate(PAL_DEVICE_GPU, record_device, &gpus) == 0);
+    assert(pal_device_enumerate(PAL_DEVICE_INPUT, record_device, &inputs) == 0);
+    assert(pal_device_enumerate((enum pal_device_class) 7, record_device, &gpus) == -EINVAL);
+
+    /* every DRM primary node and every input node, and nothing else
+       (no connectors, render nodes or control nodes) */
+    if (gpus.n != count_nodes("/dev/dri", "card[0-9]*")) {
+        fprintf(stderr, "%d GPUs found, %d in /dev/dri\n", gpus.n,
+                count_nodes("/dev/dri", "card[0-9]*"));
+        assert(0);
+    }
+    int want = count_nodes("/dev/input", "event[0-9]*") +
+        count_nodes("/dev", "wsmouse[0-9]*") + count_nodes("/dev", "wskbd[0-9]*");
+    if (inputs.n != want) {
+        fprintf(stderr, "%d input devices found, %d in /dev\n", inputs.n, want);
+        assert(0);
+    }
+    for (int i = 0; i < gpus.n; i++)
+        assert(strncmp(gpus.node[i], "/dev/dri/card", 13) == 0);
+    /* the firmware used one display, if any */
+    assert(gpus.boot <= 1 && inputs.boot == 0);
+}
+
+struct events {
+    int added, removed;
+    char node[64];
+};
+
+static void
+event_added(const struct pal_device *d, void *data)
+{
+    struct events *ev = data;
+
+    ev->added++;
+    snprintf(ev->node, sizeof(ev->node), "%s", d->devnode);
+}
+
+static void
+event_removed(const struct pal_device *d, void *data)
+{
+    struct events *ev = data;
+
+    ev->removed++;
+    snprintf(ev->node, sizeof(ev->node), "%s", d->devnode);
+}
+
+static void
+pal_devices_monitor(void)
+{
+    struct pal_device_monitor *m = (struct pal_device_monitor *) 0x1;
+    struct events ev = { 0 };
+
+    if (strcmp(pal_platform_name(), "linux") != 0) {
+        /* no hotplug notification in the portable backend yet */
+        assert(pal_device_monitor_start(event_added, event_removed, &ev, &m) == -ENOTSUP);
+        assert(m == NULL);
+        return;
+    }
+
+    /* SetNotifyFd needs the server's poll set */
+    if (!server_poll)
+        server_poll = ospoll_create();
+    assert(server_poll);
+    int ret = pal_device_monitor_start(event_added, event_removed, &ev, &m);
+    if (ret == -ENOTSUP) {
+        assert(m == NULL);      /* built without udev */
+        return;
+    }
+    assert(ret == 0 && m);
+
+    /* Real devices through the event handling. No uevent is sent: that
+       would make the running desktop's server probe them again. */
+    struct seen inputs = { 0 };
+    assert(pal_device_enumerate(PAL_DEVICE_INPUT, record_device, &inputs) == 0);
+    if (inputs.n > 0) {
+        char syspath[128];
+        const char *sysname = strrchr(inputs.node[0], '/') + 1;
+
+        snprintf(syspath, sizeof(syspath), "/sys/class/input/%s", sysname);
+        assert(pal_backend_device_event(m, syspath, "add") == 1);
+        assert(ev.added == 1 && ev.removed == 0 && strcmp(ev.node, inputs.node[0]) == 0);
+        assert(pal_backend_device_event(m, syspath, "remove") == 1);
+        assert(ev.added == 1 && ev.removed == 1);
+        assert(pal_backend_device_event(m, syspath, "change") == 0);
+        assert(ev.added == 1 && ev.removed == 1);
+    }
+    /* render nodes and connectors are not GPUs to the server */
+    DIR *d = opendir("/sys/class/drm");
+    struct dirent *ent;
+    while (d && (ent = readdir(d))) {
+        if (strncmp(ent->d_name, "renderD", 7) != 0 && !strchr(ent->d_name, '-'))
+            continue;
+        char syspath[300];
+        snprintf(syspath, sizeof(syspath), "/sys/class/drm/%s", ent->d_name);
+        assert(pal_backend_device_event(m, syspath, "add") == 0);
+    }
+    if (d)
+        closedir(d);
+    assert(pal_backend_device_event(m, "/sys/class/drm/no-such-device", "add") == -ENOENT);
+    assert(ev.added == 1 || inputs.n == 0);
+
+    pal_device_monitor_stop(m);
 }
 
 const testfunc_t*
@@ -205,6 +364,8 @@ pal_test(void)
         pal_process_describes_peer,
         pal_cmdline_of_processes,
         pal_stub_modules_report_unsupported,
+        pal_devices_enumerate,
+        pal_devices_monitor,
         NULL,
     };
 

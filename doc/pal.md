@@ -37,13 +37,18 @@ expected to work on SchOS.
 | process | Information about a peer process (command line, sandbox hint), used for logging and for classifying unlabeled clients | Command lines on all platforms (`os/pal/<os>/cmdline.c`); sandbox hints on Linux |
 | platform | The OS and input backend the build targets | Implemented |
 | session | Opening DRM and input devices without root, VT and session switching | Interface only, stub backend |
-| devices | Enumerating GPUs and input devices, hotplug | Interface only, stub backend |
+| devices | Enumerating GPUs and input devices, hotplug | udev on Linux (enumeration, seats, boot display, hotplug); `/dev` nodes elsewhere (enumeration only) |
 | restrict | Dropping privileges the server no longer needs | Interface only, no-op backend |
 
 ## Backends
 
-The identity and process hint columns are implemented. The other columns
-list the backends each module is meant to use; they are not written yet.
+The identity and process hint columns are implemented, and so is the
+Linux devices backend (`os/pal/linux/devices.c`, udev). The other
+platforms enumerate devices from their nodes in `/dev`
+(`os/pal/generic/devices.c`: `/dev/dri/cardN`, `/dev/input/eventN`,
+`/dev/wsmouseN`, `/dev/wskbdN`), without hotplug, seats or the boot
+display yet. The remaining entries list the backends each module is
+meant to use; they are not written yet.
 
 | | Identity | Process hint | Session | Devices | Input | Restrict |
 |---|---|---|---|---|---|---|
