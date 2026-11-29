@@ -279,7 +279,8 @@ Not yet done or not yet tested:
 - **Display:** HDR and wide-gamut output on a real monitor; scanout of
   16-bit floating point framebuffers; direct scanout of a window that
   covers only one of several monitors; GPU hotplug on real hardware.
-- **WX11:** zero-copy buffers (dma-buf and Present), and touch.
+- **WX11:** touch (no touchscreen to test with); zero-copy buffers with
+  NVIDIA's modifiers (zero-copy works and is tested on AMD).
 - **Platform layer:** the session (libseat) and device (udev; `/dev` on
   the BSDs) modules are written and tested, but the server does not use
   them yet; device hotplug on the BSDs and dropping privileges

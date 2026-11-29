@@ -39,6 +39,15 @@
 // --paste-late MS waits MS milliseconds before reading a paste and then
 // prints only its length ("pasted-late N"); --copy-stall never writes
 // what it is asked to send, nor closes the pipe ("send stalled").
+// --dmabuf CARD draws the window with dma-bufs (zwp_linux_dmabuf_v1):
+// DRM dumb buffers of CARD (a /dev/dri/card node), linear. It prints
+// "dmabuf created" for each new buffer, "dmabuf failed" if the compositor
+// refused one (then it draws with shm), "no dmabuf" without the global,
+// and "dmabuf released" when a buffer comes back. --frames N draws N more
+// frames after the first (color 0000ff, the last one --color), reusing
+// released buffers (at most two are made: a frame waits for one to come
+// back). --dmabuf-bad gives the buffers a wrong stride. "dmabuf modifier
+// M" says the modifier used: linear (0) if offered, else the implicit one.
 //
 //   wx11-test-client [--title T] [--app-id ID] [--color RRGGBB] [--size WxH]
 //                    [--popup WxH+X+Y [--popup-color RRGGBB] [--grab] [--popup-slide]]
@@ -46,6 +55,7 @@
 //                    [--paste [--paste-late MS]] [--drop] [--drag TEXT] [--mime TYPE]
 //                    [--primary] [--alpha]
 //                    [--security-context APP_ID]
+//                    [--dmabuf CARD [--frames N] [--dmabuf-bad]]
 
 use std::fs::File;
 use std::io::Write;
@@ -58,6 +68,9 @@ use wayland_client::protocol::{
 };
 use wayland_client::{
     delegate_noop, event_created_child, Connection, Dispatch, QueueHandle, WEnum,
+};
+use wayland_protocols::wp::linux_dmabuf::zv1::client::{
+    zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1,
 };
 use wayland_protocols::wp::primary_selection::zv1::client::{
     zwp_primary_selection_device_manager_v1, zwp_primary_selection_device_v1,
@@ -128,6 +141,148 @@ struct App {
     primary_manager:
         Option<zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1>,
     primary_device: Option<zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1>,
+    /// --dmabuf
+    dmabuf: Option<Dmabufs>,
+    dmabuf_global: Option<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1>,
+    /// --frames: frames still to draw
+    frames: u32,
+}
+
+const DRM_FORMAT_XRGB8888: u32 = 0x3432_5258; // "XR24"
+const DRM_FORMAT_ARGB8888: u32 = 0x3432_5241; // "AR24"
+const DRM_FORMAT_MOD_LINEAR: u64 = 0;
+const DRM_FORMAT_MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
+
+/// --dmabuf: the card, the modifiers offered for our format, the buffers
+struct Dmabufs {
+    path: String,
+    /// opened once the compositor offers dma-bufs
+    card: Option<File>,
+    /// a frame waiting for a buffer to come back (at most two are made)
+    pending: Option<((i32, i32), u32)>,
+    bad: bool,
+    modifiers: Vec<u64>,
+    bufs: Vec<DumbBuffer>,
+    /// the compositor refused one: shm from then on
+    failed: bool,
+}
+
+/// a DRM dumb buffer, mapped, and its wl_buffer once created
+struct DumbBuffer {
+    size: (i32, i32),
+    pitch: u32,
+    map: *mut u8,
+    len: usize,
+    fd: std::os::fd::OwnedFd,
+    buffer: Option<wl_buffer::WlBuffer>,
+    busy: bool,
+}
+
+/// user data of the wl_buffers of dma-bufs (found by object in bufs)
+struct DmabufTag;
+
+fn drm_ioctl<T>(card: &File, request: libc::c_ulong, arg: &mut T) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    loop {
+        let r = unsafe { libc::ioctl(card.as_raw_fd(), request as _, arg as *mut T) };
+        if r == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        if e.kind() != std::io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
+}
+
+impl DumbBuffer {
+    fn new(card: &File, (w, h): (i32, i32)) -> std::io::Result<DumbBuffer> {
+        use std::os::fd::FromRawFd;
+        // struct drm_mode_create_dumb: height, width, bpp, flags; out:
+        // handle, pitch, size
+        #[repr(C)]
+        struct CreateDumb {
+            height: u32,
+            width: u32,
+            bpp: u32,
+            flags: u32,
+            handle: u32,
+            pitch: u32,
+            size: u64,
+        }
+        #[repr(C)]
+        struct MapDumb {
+            handle: u32,
+            pad: u32,
+            offset: u64,
+        }
+        #[repr(C)]
+        struct PrimeHandle {
+            handle: u32,
+            flags: u32,
+            fd: i32,
+        }
+        let mut create = CreateDumb {
+            height: h as u32,
+            width: w as u32,
+            bpp: 32,
+            flags: 0,
+            handle: 0,
+            pitch: 0,
+            size: 0,
+        };
+        drm_ioctl(card, 0xC020_64B2, &mut create)?; // DRM_IOCTL_MODE_CREATE_DUMB
+        let mut map = MapDumb {
+            handle: create.handle,
+            pad: 0,
+            offset: 0,
+        };
+        drm_ioctl(card, 0xC010_64B3, &mut map)?; // DRM_IOCTL_MODE_MAP_DUMB
+        let mut prime = PrimeHandle {
+            handle: create.handle,
+            flags: libc::O_CLOEXEC as u32 | libc::O_RDWR as u32,
+            fd: -1,
+        };
+        drm_ioctl(card, 0xC00C_642D, &mut prime)?; // DRM_IOCTL_PRIME_HANDLE_TO_FD
+        use std::os::fd::AsRawFd;
+        let len = create.size as usize;
+        let ptr = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                card.as_raw_fd(),
+                map.offset as libc::off_t,
+            )
+        };
+        if ptr == libc::MAP_FAILED {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(DumbBuffer {
+            size: (w, h),
+            pitch: create.pitch,
+            map: ptr as *mut u8,
+            len,
+            fd: unsafe { std::os::fd::OwnedFd::from_raw_fd(prime.fd) },
+            buffer: None,
+            busy: false,
+        })
+    }
+
+    fn fill(&mut self, color: u32) {
+        let (w, h) = (self.size.0 as usize, self.size.1 as usize);
+        let px = color.to_le_bytes();
+        for y in 0..h {
+            let row = unsafe {
+                std::slice::from_raw_parts_mut(self.map.add(y * self.pitch as usize), w * 4)
+            };
+            for p in row.as_chunks_mut::<4>().0 {
+                *p = px;
+            }
+        }
+        debug_assert!(h * self.pitch as usize <= self.len);
+    }
 }
 
 const TEXT: &str = "text/plain;charset=utf-8";
@@ -227,19 +382,97 @@ impl App {
         surface.damage_buffer(0, 0, w, h);
     }
 
+    fn is_main(&self, surface: &wl_surface::WlSurface) -> bool {
+        self.surface.as_ref() == Some(surface)
+    }
+
+    /// --dmabuf: fill a free dumb buffer (made if none is) and show it;
+    /// a new buffer is shown once the compositor made its wl_buffer
+    fn paint_dmabuf(&mut self, size: (i32, i32), color: u32, qh: &QueueHandle<App>) {
+        let format = if self.alpha {
+            DRM_FORMAT_ARGB8888
+        } else {
+            DRM_FORMAT_XRGB8888
+        };
+        let Some(global) = self.dmabuf_global.clone() else {
+            return;
+        };
+        let d = self.dmabuf.as_mut().unwrap();
+        let free = d
+            .bufs
+            .iter()
+            .position(|b| !b.busy && b.size == size && b.buffer.is_some());
+        let i = match free {
+            Some(i) => i,
+            // two in use: the next frame waits for one to come back
+            None if d.bufs.len() >= 2 => {
+                d.pending = Some((size, color));
+                return;
+            }
+            None => {
+                let b = DumbBuffer::new(d.card.as_ref().unwrap(), size).expect("dumb buffer");
+                d.bufs.push(b);
+                d.bufs.len() - 1
+            }
+        };
+        let b = &mut d.bufs[i];
+        b.fill(color);
+        b.busy = true;
+        if b.buffer.is_some() {
+            self.show_dmabuf(i, qh);
+            return;
+        }
+        let modifier = if d.modifiers.contains(&DRM_FORMAT_MOD_LINEAR) {
+            DRM_FORMAT_MOD_LINEAR
+        } else {
+            DRM_FORMAT_MOD_INVALID
+        };
+        say(format!("dmabuf modifier {modifier:#x}"));
+        let stride = if d.bad { 4 } else { b.pitch };
+        let params = global.create_params(qh, i);
+        params.add(
+            b.fd.as_fd(),
+            0,
+            0,
+            stride,
+            (modifier >> 32) as u32,
+            modifier as u32,
+        );
+        params.create(
+            size.0,
+            size.1,
+            format,
+            zwp_linux_buffer_params_v1::Flags::empty(),
+        );
+    }
+
+    fn show_dmabuf(&mut self, i: usize, qh: &QueueHandle<App>) {
+        let surface = self.surface.clone().unwrap();
+        let b = &self.dmabuf.as_ref().unwrap().bufs[i];
+        let (w, h) = b.size;
+        surface.attach(b.buffer.as_ref(), 0, 0);
+        surface.damage_buffer(0, 0, w, h);
+        surface.frame(qh, (w, h, false));
+        surface.commit();
+    }
+
     fn is_sub(&self, surface: &wl_surface::WlSurface) -> bool {
         self.sub.as_ref().is_some_and(|(s, _)| s == surface)
     }
 
     /// fill surface with color; the frame callback says which surface
     fn paint(
-        &self,
+        &mut self,
         surface: &wl_surface::WlSurface,
         (w, h): (i32, i32),
         color: u32,
         popup: bool,
         qh: &QueueHandle<App>,
     ) {
+        if !popup && self.dmabuf.as_ref().is_some_and(|d| !d.failed) && self.is_main(surface) {
+            self.paint_dmabuf((w, h), color, qh);
+            return;
+        }
         let stride = w * 4;
         let len = (stride * h) as usize;
         let file = shm_file(len);
@@ -339,6 +572,10 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
                     let _: wl_output::WlOutput = registry.bind(name, 2, qh, ());
                 }
                 "wl_data_device_manager" => app.data_manager = Some(registry.bind(name, 3, qh, ())),
+                // version 3: the formats come as modifier events
+                "zwp_linux_dmabuf_v1" if app.dmabuf.is_some() => {
+                    app.dmabuf_global = Some(registry.bind(name, 3, qh, ()))
+                }
                 "zwp_primary_selection_device_manager_v1" => {
                     app.primary_manager = Some(registry.bind(name, 1, qh, ()))
                 }
@@ -430,6 +667,17 @@ impl Dispatch<wl_callback::WlCallback, (i32, i32, bool)> for App {
                 return;
             }
             say(format!("drawn {w} {h}"));
+            // --frames: the next one (the last in --color)
+            if app.frames > 0 {
+                app.frames -= 1;
+                let color = if app.frames == 0 {
+                    app.color
+                } else {
+                    0x0000_00ff
+                };
+                let surface = app.surface.clone().unwrap();
+                app.paint(&surface, (w, h), color, false, qh);
+            }
             // --sub-recolor: the desynchronized subsurface changes alone
             let recolor = app
                 .sub_spec
@@ -900,6 +1148,93 @@ delegate_noop!(App: ignore wl_shm::WlShm);
 delegate_noop!(App: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(App: ignore wl_buffer::WlBuffer);
 
+impl Dispatch<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, ()> for App {
+    fn event(
+        app: &mut App,
+        _: &zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+        event: zwp_linux_dmabuf_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        let want = if app.alpha {
+            DRM_FORMAT_ARGB8888
+        } else {
+            DRM_FORMAT_XRGB8888
+        };
+        if let zwp_linux_dmabuf_v1::Event::Modifier {
+            format,
+            modifier_hi,
+            modifier_lo,
+        } = event
+        {
+            if format == want {
+                let m = (modifier_hi as u64) << 32 | modifier_lo as u64;
+                app.dmabuf.as_mut().unwrap().modifiers.push(m);
+            }
+        }
+    }
+}
+
+impl Dispatch<zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1, usize> for App {
+    fn event(
+        app: &mut App,
+        params: &zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1,
+        event: zwp_linux_buffer_params_v1::Event,
+        &i: &usize,
+        _: &Connection,
+        qh: &QueueHandle<App>,
+    ) {
+        params.destroy();
+        match event {
+            zwp_linux_buffer_params_v1::Event::Created { buffer } => {
+                say("dmabuf created".into());
+                app.dmabuf.as_mut().unwrap().bufs[i].buffer = Some(buffer);
+                app.show_dmabuf(i, qh);
+            }
+            zwp_linux_buffer_params_v1::Event::Failed => {
+                say("dmabuf failed".into());
+                let d = app.dmabuf.as_mut().unwrap();
+                d.failed = true;
+                let (size, color) = (d.bufs[i].size, app.color);
+                let surface = app.surface.clone().unwrap();
+                app.paint(&surface, size, color, false, qh);
+            }
+            _ => {}
+        }
+    }
+
+    event_created_child!(App, zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1, [
+        zwp_linux_buffer_params_v1::EVT_CREATED_OPCODE => (wl_buffer::WlBuffer, DmabufTag),
+    ]);
+}
+
+impl Dispatch<wl_buffer::WlBuffer, DmabufTag> for App {
+    fn event(
+        app: &mut App,
+        buffer: &wl_buffer::WlBuffer,
+        event: wl_buffer::Event,
+        _: &DmabufTag,
+        _: &Connection,
+        qh: &QueueHandle<App>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            let d = app.dmabuf.as_mut().unwrap();
+            if let Some(b) = d
+                .bufs
+                .iter_mut()
+                .find(|b| b.buffer.as_ref() == Some(buffer))
+            {
+                b.busy = false;
+                say("dmabuf released".into());
+            }
+            if let Some((size, color)) = d.pending.take() {
+                app.paint_dmabuf(size, color, qh);
+            }
+        }
+    }
+}
+
 /// "output W H" for the current mode, "output size MMW MMH"
 impl Dispatch<wl_output::WlOutput, ()> for App {
     fn event(
@@ -957,6 +1292,8 @@ fn main() {
     let mut security_context = None;
     let mut primary = false;
     let mut sub_spec = None;
+    let mut dmabuf = None;
+    let mut frames = 0;
     let mut args = std::env::args().skip(1).peekable();
     while let Some(a) = args.next() {
         // --grab takes no value
@@ -968,6 +1305,7 @@ fn main() {
             "--alpha",
             "--primary",
             "--copy-stall",
+            "--dmabuf-bad",
             "--sub-desync",
             "--sub-no-input",
         ]
@@ -1050,6 +1388,22 @@ fn main() {
                 continue;
             }
             "--security-context" => security_context = Some(v),
+            "--dmabuf" => {
+                dmabuf = Some(Dmabufs {
+                    path: v,
+                    card: None,
+                    pending: None,
+                    bad: false,
+                    modifiers: Vec::new(),
+                    bufs: Vec::new(),
+                    failed: false,
+                });
+            }
+            "--dmabuf-bad" => {
+                dmabuf.as_mut().expect("--dmabuf first").bad = true;
+                continue;
+            }
+            "--frames" => frames = v.parse().expect("--frames N"),
             "--drop" => drop_target = true,
             "--drag" => drag = Some(v),
             "--paste" => {
@@ -1073,7 +1427,7 @@ fn main() {
                 continue;
             }
             _ => {
-                eprintln!("usage: wx11-test-client [--title T] [--app-id ID] [--color RRGGBB] [--size WxH] [--popup WxH+X+Y [--popup-color RRGGBB] [--grab] [--popup-slide]] [--copy TEXT | --copy-bytes N [--copy-stall]] [--paste [--paste-late MS]] [--drop] [--drag TEXT] [--mime TYPE] [--primary] [--alpha] [--security-context APP_ID] [--subsurface WxH+X+Y [--sub-color RRGGBB] [--sub-desync] [--sub-recolor RRGGBB] [--sub-no-input]]");
+                eprintln!("usage: wx11-test-client [--title T] [--app-id ID] [--color RRGGBB] [--size WxH] [--popup WxH+X+Y [--popup-color RRGGBB] [--grab] [--popup-slide]] [--copy TEXT | --copy-bytes N [--copy-stall]] [--paste [--paste-late MS]] [--drop] [--drag TEXT] [--mime TYPE] [--primary] [--alpha] [--security-context APP_ID] [--subsurface WxH+X+Y [--sub-color RRGGBB] [--sub-desync] [--sub-recolor RRGGBB] [--sub-no-input]] [--dmabuf CARD [--frames N] [--dmabuf-bad]]");
                 std::process::exit(2);
             }
         }
@@ -1121,6 +1475,9 @@ fn main() {
         primary,
         primary_manager: None,
         primary_device: None,
+        dmabuf,
+        dmabuf_global: None,
+        frames,
     };
     queue.roundtrip(&mut app).expect("roundtrip");
     let (Some(compositor), Some(wm_base)) = (app.compositor.clone(), app.wm_base.clone()) else {
@@ -1130,6 +1487,20 @@ fn main() {
     if app.shm.is_none() {
         eprintln!("wx11-test-client: the compositor lacks wl_shm");
         std::process::exit(1);
+    }
+    if app.dmabuf.is_some() {
+        if app.dmabuf_global.is_none() {
+            say("no dmabuf".into());
+            app.dmabuf.as_mut().unwrap().failed = true;
+        } else {
+            queue.roundtrip(&mut app).expect("roundtrip"); // the formats
+            let d = app.dmabuf.as_mut().unwrap();
+            let card = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&d.path);
+            d.card = Some(card.expect("--dmabuf CARD"));
+        }
     }
     if let (Some(manager), Some(seat)) = (&app.data_manager, &app.seat) {
         app.data_device = Some(manager.get_data_device(seat, &qh, ()));

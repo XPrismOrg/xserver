@@ -25,9 +25,12 @@ use std::os::fd::AsFd as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use smithay::backend::allocator::dmabuf::Dmabuf;
+use smithay::backend::allocator::{Buffer as _, Format, Fourcc, Modifier};
 use smithay::backend::input::{Axis, AxisSource, ButtonState, KeyState};
 use smithay::delegate_compositor;
 use smithay::delegate_data_device;
+use smithay::delegate_dmabuf;
 use smithay::delegate_output;
 use smithay::delegate_primary_selection;
 use smithay::delegate_seat;
@@ -57,6 +60,9 @@ use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
     get_parent, with_states, with_surface_tree_upward, BufferAssignment, CompositorClientState,
     CompositorHandler, CompositorState, SubsurfaceCachedState, SurfaceAttributes, TraversalAction,
+};
+use smithay::wayland::dmabuf::{
+    get_dmabuf, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
 };
 use smithay::wayland::output::{OutputHandler, OutputManagerState};
 use smithay::wayland::selection::data_device::{
@@ -97,6 +103,8 @@ struct Toplevel {
     size: (u32, u32),
     /// the last frame, to repaint what X lost (Expose)
     pixels: Vec<u8>,
+    /// or the pixmap of the dma-buf it showed last (pixels then empty)
+    pixmap: Option<u32>,
 }
 
 /// A popup (menu, tooltip) shown as an override-redirect X window, placed
@@ -182,6 +190,15 @@ pub struct State {
     start: Instant,
     x_drag: Option<XDrag>,
     wl_drag: Option<WlDrag>,
+    /// zwp_linux_dmabuf_v1, if the X server has DRI3 and Present
+    dmabuf_state: DmabufState,
+    _dmabuf_global: Option<DmabufGlobal>,
+    /// dma-buf buffers as pixmaps, by buffer and X connection
+    pixmaps: HashMap<(Id, usize), (std::rc::Weak<XSide>, u32)>,
+    /// presented pixmaps, by connection and pixmap: their buffers go
+    /// back to the client on PresentIdle
+    presented: HashMap<(usize, u32), WlBuffer>,
+    present_serial: u32,
 }
 
 #[derive(Default)]
@@ -243,13 +260,79 @@ impl CompositorHandler for State {
             return;
         }
 
-        let (image, callbacks) = composite(&root);
-        match image {
-            Some((w, h, pixels, alpha)) => self.show_image(&id, w, h, pixels, alpha),
-            None => self.hide(&id),
+        let mut read = self.buffer_reader(&root);
+        let (picture, callbacks) = composite(&root, &mut read, true);
+        match picture {
+            Picture::Pixels((w, h, pixels, alpha)) => self.show_image(&id, w, h, pixels, alpha),
+            Picture::Dmabuf(buffer) => self.show_dmabuf(&id, &root, buffer),
+            Picture::None => self.hide(&id),
         }
         self.frame_done(callbacks);
     }
+}
+
+/// what a surface tree shows
+enum Picture {
+    None,
+    Pixels(Image),
+    /// the root's dma-buf, alone (no subsurfaces): shown as it is
+    Dmabuf(WlBuffer),
+}
+
+/// a root surface's dma-buf buffer while it is shown as a pixmap
+#[derive(Default)]
+struct SurfaceDmabuf(RefCell<Option<WlBuffer>>);
+
+/// the dma-buf's format as an X pixmap depth: 24 (xrgb8888), 32 (argb8888)
+fn dmabuf_depth(dmabuf: &Dmabuf) -> Option<u8> {
+    match dmabuf.format().code {
+        Fourcc::Xrgb8888 => Some(24),
+        Fourcc::Argb8888 => Some(32),
+        _ => None,
+    }
+}
+
+/// a dma-buf as a pixmap of depth on conn
+fn import_dmabuf(conn: &XSide, dmabuf: &Dmabuf, depth: u8) -> Option<u32> {
+    let planes: Vec<_> = dmabuf
+        .handles()
+        .zip(dmabuf.strides())
+        .zip(dmabuf.offsets())
+        .map(|((fd, stride), offset)| (fd, stride, offset))
+        .collect();
+    conn.import_dmabuf(
+        dmabuf.width(),
+        dmabuf.height(),
+        depth,
+        dmabuf.format().modifier.into(),
+        &planes,
+    )
+}
+
+/// the formats offered to Wayland clients: xrgb8888 and argb8888 with the
+/// modifiers the X server takes (and the implicit one); none without
+/// DRI3 and Present
+fn dmabuf_formats(x: &XSide) -> Vec<Format> {
+    let mut formats = Vec::new();
+    for (code, depth) in [(Fourcc::Xrgb8888, 24), (Fourcc::Argb8888, 32)] {
+        let Some(mods) = x.dmabuf_modifiers(depth) else {
+            continue;
+        };
+        for m in mods {
+            formats.push(Format {
+                code,
+                modifier: Modifier::from(m),
+            });
+        }
+        let implicit = Format {
+            code,
+            modifier: Modifier::Invalid,
+        };
+        if !formats.contains(&implicit) {
+            formats.push(implicit);
+        }
+    }
+    formats
 }
 
 /// a surface's last committed pixels (width, height, BGRA rows, alpha)
@@ -262,7 +345,14 @@ type Image = (u32, u32, Vec<u8>, bool);
 /// parent's) is kept, and they are drawn from the farthest to the
 /// nearest at their places, over the root's size. None if the root has
 /// no buffer. Also the frame callbacks of the whole tree.
-fn composite(root: &WlSurface) -> (Option<Image>, Vec<WlCallback>) {
+///
+/// read gives a buffer's pixels (and releases it). With keep_dmabuf, a
+/// root alone with a dma-buf gives that buffer instead, unread.
+fn composite(
+    root: &WlSurface,
+    read: &mut dyn FnMut(&WlBuffer) -> Option<Image>,
+    keep_dmabuf: bool,
+) -> (Picture, Vec<WlCallback>) {
     let mut layers: Vec<((i32, i32), WlSurface)> = Vec::new();
     let mut callbacks = Vec::new();
     with_surface_tree_upward(
@@ -282,9 +372,22 @@ fn composite(root: &WlSurface) -> (Option<Image>, Vec<WlCallback>) {
             };
             callbacks.extend(cbs);
             let cache = states.data_map.get_or_insert(SurfacePixels::default);
+            let kept = states.data_map.get_or_insert(SurfaceDmabuf::default);
             match buffer {
-                Some(BufferAssignment::NewBuffer(b)) => *cache.0.borrow_mut() = read_pixels(&b),
-                Some(BufferAssignment::Removed) => *cache.0.borrow_mut() = None,
+                Some(BufferAssignment::NewBuffer(b))
+                    if keep_dmabuf && surface == root && get_dmabuf(&b).is_ok() =>
+                {
+                    *cache.0.borrow_mut() = None;
+                    *kept.0.borrow_mut() = Some(b);
+                }
+                Some(BufferAssignment::NewBuffer(b)) => {
+                    *kept.0.borrow_mut() = None;
+                    *cache.0.borrow_mut() = read(&b);
+                }
+                Some(BufferAssignment::Removed) => {
+                    *kept.0.borrow_mut() = None;
+                    *cache.0.borrow_mut() = None;
+                }
                 None => {}
             }
             layers.push((place_in_tree(states, *parent), surface.clone()));
@@ -299,11 +402,33 @@ fn composite(root: &WlSurface) -> (Option<Image>, Vec<WlCallback>) {
                 .and_then(|c| c.0.borrow().clone())
         })
     };
+    // the root's dma-buf: shown alone, or read to be drawn under its
+    // subsurfaces (and from then on kept as pixels)
+    let kept = with_states(root, |states| {
+        states
+            .data_map
+            .get::<SurfaceDmabuf>()
+            .and_then(|k| k.0.borrow().clone())
+    });
+    if let Some(b) = kept {
+        if layers.len() == 1 && keep_dmabuf {
+            return (Picture::Dmabuf(b), callbacks);
+        }
+        let image = read(&b);
+        with_states(root, |states| {
+            if let Some(k) = states.data_map.get::<SurfaceDmabuf>() {
+                *k.0.borrow_mut() = None;
+            }
+            if let Some(c) = states.data_map.get::<SurfacePixels>() {
+                *c.0.borrow_mut() = image;
+            }
+        });
+    }
     let Some((w, h, base, alpha)) = pixels_of(root) else {
-        return (None, callbacks);
+        return (Picture::None, callbacks);
     };
     if layers.len() == 1 {
-        return (Some((w, h, base, alpha)), callbacks); // no subsurfaces
+        return (Picture::Pixels((w, h, base, alpha)), callbacks); // no subsurfaces
     }
     let mut out = vec![0u8; (w * h * 4) as usize];
     for ((x, y), surface) in layers {
@@ -316,7 +441,7 @@ fn composite(root: &WlSurface) -> (Option<Image>, Vec<WlCallback>) {
             blend(&mut out, w, h, &px, lw, lh, x, y, la);
         }
     }
-    (Some((w, h, out, alpha)), callbacks)
+    (Picture::Pixels((w, h, out, alpha)), callbacks)
 }
 
 /// the surface of root's tree under x, y (root's coordinates) that takes
@@ -489,7 +614,12 @@ impl State {
             }
             return;
         }
-        let (image, callbacks) = composite(surface);
+        let mut read = self.buffer_reader(surface);
+        let (image, callbacks) = composite(surface, &mut read, false);
+        let image = match image {
+            Picture::Pixels(i) => Some(i),
+            _ => None,
+        };
         match image {
             Some((w, h, pixels, alpha)) => self.show_popup(&id, w, h, &pixels, alpha),
             None => self.hide_popup(&id),
@@ -635,10 +765,25 @@ impl State {
 
     /// show a toplevel's picture (a window keeps the visual of its first)
     fn show_image(&mut self, id: &Id, w: u32, h: u32, pixels: Vec<u8>, alpha: bool) {
-        let wl_surface = self.toplevels[id].surface.wl_surface().clone();
-        let Some(conn) = self.conn_for(&wl_surface) else {
+        let Some((conn, window)) = self.toplevel_window(id, w, h, alpha) else {
             return;
         };
+        conn.put_image(window, w, h, &pixels);
+        let top = self.toplevels.get_mut(id).unwrap();
+        top.pixels = pixels;
+        top.pixmap = None;
+    }
+
+    /// a toplevel's X window, made or resized to w, h
+    fn toplevel_window(
+        &mut self,
+        id: &Id,
+        w: u32,
+        h: u32,
+        alpha: bool,
+    ) -> Option<(Rc<XSide>, u32)> {
+        let wl_surface = self.toplevels[id].surface.wl_surface().clone();
+        let conn = self.conn_for(&wl_surface)?;
         let pid = wl_surface
             .client()
             .and_then(|c| c.get_credentials(&self.dh).ok())
@@ -671,8 +816,93 @@ impl State {
             }
         };
         top.size = (w, h);
-        conn.put_image(window, w, h, &pixels);
-        top.pixels = pixels;
+        Some((conn, window))
+    }
+
+    /// The reader of surface's buffers for composite: shm buffers are
+    /// copied, dma-bufs read back through a GPU connection (the client's,
+    /// or WX11's if the client's has no DRI3, as in a sandbox).
+    fn buffer_reader(&mut self, surface: &WlSurface) -> impl FnMut(&WlBuffer) -> Option<Image> {
+        let conn = self
+            .conn_for(surface)
+            .filter(|c| c.has_gpu())
+            .unwrap_or_else(|| self.x.clone());
+        move |buffer| {
+            let Ok(dmabuf) = get_dmabuf(buffer) else {
+                return read_pixels(buffer);
+            };
+            let image = dmabuf_depth(dmabuf).and_then(|depth| {
+                let (w, h) = (dmabuf.width(), dmabuf.height());
+                let pixmap = import_dmabuf(&conn, dmabuf, depth)?;
+                let pixels = conn.pixmap_pixels(pixmap, w, h);
+                conn.free_pixmap(pixmap);
+                Some((w, h, pixels?, depth == 32))
+            });
+            buffer.release();
+            image
+        }
+    }
+
+    /// Show a toplevel's dma-buf without copying it: it becomes a pixmap
+    /// (once per buffer and connection) that PresentPixmap shows; the
+    /// buffer goes back to the client when the X server is done with it
+    /// (PresentIdle). An xrgb8888 buffer in a depth 32 window is read
+    /// back instead (Present needs the window's depth).
+    fn show_dmabuf(&mut self, id: &Id, root: &WlSurface, buffer: WlBuffer) {
+        let Ok(dmabuf) = get_dmabuf(&buffer).cloned() else {
+            return;
+        };
+        let (Some(depth), w, h) = (dmabuf_depth(&dmabuf), dmabuf.width(), dmabuf.height()) else {
+            buffer.release();
+            return;
+        };
+        let Some((conn, window)) = self.toplevel_window(id, w, h, depth == 32) else {
+            buffer.release();
+            return;
+        };
+        let depth = if conn.is_deep(window) { 32 } else { 24 };
+        let fits = depth == 24 || dmabuf.format().code == Fourcc::Argb8888;
+        let key = (buffer.id(), Rc::as_ptr(&conn) as usize);
+        let pixmap = match self.pixmaps.get(&key) {
+            Some((_, p)) if fits => Some(*p),
+            _ if fits && conn.has_gpu() => {
+                let p = import_dmabuf(&conn, &dmabuf, depth);
+                if let Some(p) = p {
+                    self.pixmaps.insert(key.clone(), (Rc::downgrade(&conn), p));
+                }
+                p
+            }
+            _ => None,
+        };
+        let Some(pixmap) = pixmap else {
+            // read back and copy, as for shm
+            let mut read = self.buffer_reader(root);
+            if let Some((w, h, pixels, _)) = read(&buffer) {
+                conn.put_image(window, w, h, &pixels);
+                let top = self.toplevels.get_mut(id).unwrap();
+                top.pixels = pixels;
+                top.pixmap = None;
+            }
+            return;
+        };
+        self.present_serial = self.present_serial.wrapping_add(1);
+        conn.present(window, pixmap, self.present_serial);
+        // a buffer presented again before its idle event stays held once
+        self.presented.insert((key.1, pixmap), buffer);
+        let top = self.toplevels.get_mut(id).unwrap();
+        top.pixels = Vec::new();
+        top.pixmap = Some(pixmap);
+    }
+
+    /// the X server is done with a presented pixmap: its buffer goes back
+    /// to the client
+    fn present_idle(&mut self, conn: &Rc<XSide>, pixmap: u32) {
+        let key = (Rc::as_ptr(conn) as usize, pixmap);
+        // the pixmap may be showing still: idle only means it may be
+        // drawn into again (the window keeps its contents)
+        if let Some(buffer) = self.presented.remove(&key) {
+            buffer.release();
+        }
     }
 
     /// X lost part of window (it was covered, without a compositor or
@@ -691,6 +921,12 @@ impl State {
             if pixels.len() == (w * h * 4) as usize {
                 conn.put_image(window, w, h, pixels);
             }
+        }
+        let pixmap = self
+            .toplevel_for_window(window)
+            .and_then(|t| t.pixmap.map(|p| (p, t.size, t.x.clone())));
+        if let Some((pixmap, (w, h), Some(conn))) = pixmap {
+            conn.copy_pixmap(pixmap, window, w, h);
         }
     }
 
@@ -938,6 +1174,7 @@ impl State {
                     }
                 }
                 x::Event::Focus(win, focused) => self.keyboard_focus(win, focused),
+                x::Event::PresentIdle(pixmap) => self.present_idle(conn, pixmap),
                 x::Event::Key(win, code, pressed, time) => self.key(win, code, pressed, time),
                 x::Event::Enter(win, px, py, time) | x::Event::Motion(win, px, py, time) => {
                     self.pointer_motion(win, px, py, time)
@@ -1874,7 +2111,54 @@ impl State {
 }
 
 impl BufferHandler for State {
-    fn buffer_destroyed(&mut self, _buffer: &WlBuffer) {}
+    /// a dma-buf's pixmaps go with it
+    fn buffer_destroyed(&mut self, buffer: &WlBuffer) {
+        let id = buffer.id();
+        let gone: Vec<_> = self
+            .pixmaps
+            .keys()
+            .filter(|(b, _)| *b == id)
+            .cloned()
+            .collect();
+        for key in gone {
+            let (conn, pixmap) = self.pixmaps.remove(&key).unwrap();
+            self.presented.remove(&(key.1, pixmap));
+            for t in self.toplevels.values_mut() {
+                if t.pixmap == Some(pixmap)
+                    && t.x.as_ref().map(|c| Rc::as_ptr(c) as usize) == Some(key.1)
+                {
+                    t.pixmap = None;
+                }
+            }
+            if let Some(conn) = conn.upgrade() {
+                conn.free_pixmap(pixmap);
+            }
+        }
+    }
+}
+
+impl DmabufHandler for State {
+    fn dmabuf_state(&mut self) -> &mut DmabufState {
+        &mut self.dmabuf_state
+    }
+
+    /// a client made a dma-buf buffer: it is taken if the X server can
+    /// make a pixmap of it
+    fn dmabuf_imported(
+        &mut self,
+        _global: &DmabufGlobal,
+        dmabuf: Dmabuf,
+        notifier: ImportNotifier,
+    ) {
+        let pixmap = dmabuf_depth(&dmabuf).and_then(|d| import_dmabuf(&self.x, &dmabuf, d));
+        match pixmap {
+            Some(p) => {
+                self.x.free_pixmap(p);
+                let _ = notifier.successful::<State>();
+            }
+            None => notifier.failed(),
+        }
+    }
 }
 
 impl ShmHandler for State {
@@ -1898,6 +2182,7 @@ impl XdgShellHandler for State {
                 window: None,
                 size: (0, 0),
                 pixels: Vec::new(),
+                pixmap: None,
                 x: None,
             },
         );
@@ -1995,6 +2280,7 @@ impl XdgShellHandler for State {
 
 delegate_compositor!(State);
 delegate_shm!(State);
+delegate_dmabuf!(State);
 delegate_xdg_shell!(State);
 delegate_output!(State);
 
@@ -2171,6 +2457,11 @@ fn main() {
         x_offer: HashMap::new(),
         x_drag: None,
         wl_drag: None,
+        dmabuf_state: DmabufState::new(),
+        _dmabuf_global: None,
+        pixmaps: HashMap::new(),
+        presented: HashMap::new(),
+        present_serial: 0,
         to_wayland: HashMap::new(),
         primary_selection: PrimarySelectionState::new::<State>(&dh),
         keyboard,
@@ -2194,6 +2485,15 @@ fn main() {
         popups: HashMap::new(),
         start: Instant::now(),
     };
+
+    // dma-buf buffers, where the X server can take them (DRI3, Present)
+    let formats = dmabuf_formats(&state.x);
+    if !formats.is_empty() {
+        let global = state
+            .dmabuf_state
+            .create_global::<State>(&state.dh, formats);
+        state._dmabuf_global = Some(global);
+    }
 
     println!("WAYLAND_DISPLAY={name}");
     use std::io::Write;

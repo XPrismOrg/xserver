@@ -1272,3 +1272,114 @@ def test_wayland_drag_passes_over_x(xserver, client):
     dst.wait_for("dropped stays in Wayland")
     src.wait_for("drag finished")
     assert "XdndDrop" not in target.heard
+
+
+def test_no_dmabuf_without_dri3(xserver, client):
+    # the test server has no glamor: no zwp_linux_dmabuf_v1, and the
+    # client draws with shm (it never opens the card)
+    c, win = _shown(xserver, client, "plain", "--dmabuf", "/nonexistent", "--color", "00ff00")
+    c.wait_for("no dmabuf")
+    assert _pixel(RawX11Connection(xserver.display_num), win, 5, 5) == 0x00ff00
+
+
+def _render_node():
+    """XPRISM_RENDER_NODE, or the first render node, and its card node"""
+    import glob
+    def nvidia(node):     # takes no linear buffers: TestDmabuf skips there
+        driver = Path(f"/sys/class/drm/{os.path.basename(node)}/device/driver")
+        return driver.exists() and driver.resolve().name == "nvidia"
+    nodes = [os.environ["XPRISM_RENDER_NODE"]] if os.environ.get("XPRISM_RENDER_NODE") else \
+        sorted(glob.glob("/dev/dri/renderD*"), key=lambda n: (nvidia(n), n))
+    for node in nodes:
+        cards = glob.glob(f"/sys/class/drm/{os.path.basename(node)}/device/drm/card*")
+        if cards and os.access(node, os.R_OK | os.W_OK):
+            card = "/dev/dri/" + os.path.basename(cards[0])
+            if os.access(card, os.R_OK | os.W_OK):
+                return node, card
+    return None, None
+
+
+RENDER_NODE, CARD = _render_node()
+
+
+def _client_pixmaps(conn, xid):
+    """how many pixmaps the X client owning xid has (X-Resource)"""
+    ext = conn.query_extension("X-Resource")
+    assert ext, "no X-Resource"
+    r = _reply(conn, conn.send_request(struct.pack("<BBHI", ext.opcode, 2, 2, xid)))
+    n = struct.unpack_from("<I", r.data, 8)[0]
+    pixmap = conn.intern_atom("PIXMAP")
+    for i in range(n):
+        atom, count = struct.unpack_from("<II", r.data, 32 + 8 * i)
+        if atom == pixmap:
+            return count
+    return 0
+
+
+@pytest.mark.skipif(RENDER_NODE is None, reason="no render node with a card node")
+class TestDmabuf:
+    """Zero-copy: on an X server with glamor (DRI3, Present) on a GPU,
+    a client's dma-bufs become pixmaps that PresentPixmap shows, and come
+    back to it when the X server is done with them. The client's dma-bufs
+    are DRM dumb buffers of the GPU's card node."""
+
+    @pytest.fixture
+    def xserver_args(self):
+        return ["-glamor", "-dri", RENDER_NODE]
+
+    def _shown(self, xserver, client, title, *args, linear=True):
+        c, win = _shown(xserver, client, title, "--dmabuf", CARD, *args)
+        if "no dmabuf" in c.pending:
+            pytest.skip("the X server has no DRI3 1.2 and Present 1.2 on " + RENDER_NODE)
+        # dumb buffers are linear: an X server without the linear modifier
+        # (NVIDIA's) refuses them, and real clients there allocate with
+        # GBM, which the test client does not
+        if linear and f"dmabuf modifier {0xffffffffffffff:#x}" in c.pending:
+            pytest.skip("the X server takes no linear buffers on " + RENDER_NODE)
+        return c, win
+
+    def test_dmabuf_is_presented(self, xserver, client):
+        c, win = self._shown(xserver, client, "gpu", "--color", "00ff00")
+        c.wait_for("dmabuf created")
+        conn = RawX11Connection(xserver.display_num)
+        assert _pixel(conn, win, 5, 5) == 0x00ff00
+        assert _pixel(conn, win, 63, 47) == 0x00ff00
+        # shown from the buffer's own pixmap, kept while the buffer lives
+        assert _client_pixmaps(conn, win) >= 1
+        c.wait_for("dmabuf released")
+
+    def test_buffers_come_back_and_are_reused(self, xserver, client):
+        # 8 frames from two buffers: each frame waits for a buffer that
+        # PresentIdle gave back
+        c, win = self._shown(xserver, client, "frames", "--frames", "8", "--color", "123456")
+        heard = c.heard(0)
+        for _ in range(20):
+            if heard.count("drawn 64 48") >= 8:
+                break
+            heard += c.heard(0.5)
+        assert heard.count("drawn 64 48") >= 8, heard
+        assert heard.count("dmabuf created") == 2, heard
+        conn = RawX11Connection(xserver.display_num)
+        assert _pixel(conn, win, 10, 10) == 0x123456
+        # one pixmap per buffer, not one per frame
+        assert _client_pixmaps(conn, win) == 2
+
+    def test_dmabuf_under_a_subsurface_is_read_back(self, xserver, client):
+        c, win = self._shown(xserver, client, "under", "--color", "ff0000",
+                             "--subsurface", "16x16+8+8", "--sub-color", "0000ff")
+        conn = RawX11Connection(xserver.display_num)
+        assert _pixel(conn, win, 2, 2) == 0xff0000
+        assert _pixel(conn, win, 12, 12) == 0x0000ff
+        c.wait_for("dmabuf released")
+
+    def test_alpha_dmabuf_in_an_argb_window(self, xserver, client):
+        c, win = self._shown(xserver, client, "glass", "--alpha", "--color", "80800000")
+        conn = RawX11Connection(xserver.display_num)
+        assert _depth(conn, win) == 32
+        assert _argb(conn, win, 5, 5) == 0x80800000
+
+    def test_bad_dmabuf_is_refused(self, xserver, client):
+        c, win = self._shown(xserver, client, "bad", "--dmabuf-bad", "--color", "00ffff",
+                             linear=False)
+        c.wait_for("dmabuf failed")
+        assert _pixel(RawX11Connection(xserver.display_num), win, 5, 5) == 0x00ffff

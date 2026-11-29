@@ -94,12 +94,25 @@ grants decide whether they reach the session's clipboard.
   different Wayland clients
 - windows X lost while covered (no compositor) are repainted on Expose
 
-Buffers are copied into the window with `PutImage` for now.
+Buffers:
+
+- shm buffers are copied into the window with `PutImage`
+- dma-buf buffers (`zwp_linux_dmabuf_v1`, xrgb8888 and argb8888) without a
+  copy, when the X server has DRI3 1.2 and Present 1.2 (glamor on a GPU):
+  WX11 offers the modifiers the X server takes, each buffer becomes a
+  pixmap once (`PixmapFromBuffers`), `PresentPixmap` shows it, and the
+  buffer goes back to the client when the X server is done with it
+  (`PresentIdleNotify`). A buffer the X server cannot take is refused at
+  creation. Under subsurfaces, in popups, and in a sandboxed client whose
+  display has no DRI3, a dma-buf is read back and copied like shm.
+  Tested with linear buffers on AMD; NVIDIA takes only its own modifiers,
+  which clients get from GBM, and the test client has no GBM, so that path is
+  untested.
 
 ## Not yet done (later releases)
 
-- zero-copy dma-buf: DRI3 `PixmapFromBuffers` and Present, explicit sync
-  (`linux-drm-syncobj-v1`), `wp_presentation` feedback
+- explicit sync (`linux-drm-syncobj-v1`), `wp_presentation` feedback;
+  dma-bufs under subsurfaces without a copy
 - touch, and one `wl_seat` per XPrism seat (XInput2)
 - one namespace per sandboxed application (today all sandboxed clients
   share `--sandbox-display`)
