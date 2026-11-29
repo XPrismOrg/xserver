@@ -1130,3 +1130,145 @@ def test_x_drag_leaves_wayland(xserver, client):
     # a new drag afterwards works as the first
     src.enter(win, "UTF8_STRING")
     assert src.accepted_status(win, 12, 12), "no drag after a drag left"
+
+
+X_MAP_WINDOW = 8
+SELECTION_NOTIFY = 31
+
+
+class XDropTarget:
+    """an X client's window that takes XDND drops (version 5) of text"""
+
+    def __init__(self, xserver, x, y, accept=True):
+        from test_clipboard_grants import X_CHANGE_PROPERTY
+        ATOM_ATOM = 4
+        self.c = RawX11Connection(xserver.display_num)
+        self.a = {n: self.c.intern_atom(n) for n in XDND_NAMES + [
+            "XdndTypeList", "WX11_DROP", "text/plain;charset=utf-8", "STRING", "TEXT"]}
+        self.accept = accept
+        self.win = self.c.create_window(width=100, height=100, x=x, y=y)
+        self.c.send_request(struct.pack("<BBHIIIBxxxII", X_CHANGE_PROPERTY, 0, 7, self.win,
+                                        self.a["XdndAware"], ATOM_ATOM, 32, 1, 5))
+        self.c.send_request(struct.pack("<BxHI", X_MAP_WINDOW, 2, self.win))
+        self.heard = []         # the XDND messages, by name
+        self.source = None
+        self.dropped = None     # the text fetched on XdndDrop
+
+    def send(self, to, name, *data):
+        data = (list(data) + [0] * 5)[:5]
+        ev = struct.pack("<BBHII5I", CLIENT_MESSAGE, 32, 0, to, self.a[name], *data)
+        self.c.send_request(struct.pack("<BBHII", X_SEND_EVENT, 0, 11, to, 0) + ev)
+
+    def run(self, until, timeout=5.0):
+        """answer XDND messages until *until* (a message name) came"""
+        names = {v: k for k, v in self.a.items()}
+        end = time.monotonic() + timeout
+        while (left := end - time.monotonic()) > 0:
+            r = self.c.recv_response(timeout=left)
+            if r is None:
+                break
+            code = r.response_type & 0x7F
+            if code == SELECTION_NOTIFY:
+                prop = struct.unpack_from("<I", r.data, 20)[0]
+                if prop:
+                    self.dropped = _get_property(self.c, self.win, prop, delete=True)[1]
+                self.send(self.source, "XdndFinished", self.win, int(bool(prop)),
+                          self.a["XdndActionCopy"] if prop else 0)
+                continue
+            if code != CLIENT_MESSAGE:
+                continue
+            msg = names.get(struct.unpack_from("<I", r.data, 8)[0])
+            d = struct.unpack_from("<5I", r.data, 12)
+            self.heard.append(msg)
+            if msg == "XdndEnter":
+                self.source = d[0]
+                self.enter = d
+            elif msg == "XdndPosition":
+                self.send(self.source, "XdndStatus", self.win, int(self.accept) | 2, 0, 0,
+                          self.a["XdndActionCopy"] if self.accept else 0)
+            elif msg == "XdndDrop":
+                # fetch the drop as UTF-8 text
+                self.c.send_request(struct.pack("<BxHIIIII", 24, 6, self.win,   # ConvertSelection
+                                                self.a["XdndSelection"], self.a["UTF8_STRING"],
+                                                self.a["WX11_DROP"], d[2]))
+            if msg == until:
+                return d
+        return None
+
+    def types(self):
+        """the types the source offers, all of them (XdndTypeList)"""
+        _t, value = _get_property(self.c, self.source, self.a["XdndTypeList"])
+        atoms = struct.unpack(f"<{len(value) // 4}I", value)
+        names = {v: k for k, v in self.a.items()}
+        return [names.get(a, a) for a in atoms]
+
+
+def _drag_out(xserver, c, inp, to_x, to_y):
+    """press on the Wayland window, then move over the screen to to_x, to_y"""
+    inp.fake(MOTION_NOTIFY, x=10, y=10)
+    c.wait_for("pointer enter 10 10")
+    inp.fake(BUTTON_PRESS, 1)
+    c.wait_for("drag started")
+    inp.fake(MOTION_NOTIFY, x=20, y=20)
+    inp.fake(MOTION_NOTIFY, x=to_x, y=to_y)
+
+
+def test_wayland_drag_drops_in_x(xserver, client):
+    c, win = _shown(xserver, client, "dragging", "--drag", "dragged from Wayland ✓")
+    target = XDropTarget(xserver, 200, 0)
+    inp = Input(xserver)
+    _drag_out(xserver, c, inp, 250, 50)
+    assert target.run("XdndPosition"), f"no XDND position over the X window: {target.heard}"
+    assert target.enter[1] >> 24 == 5
+    assert "UTF8_STRING" in target.types() and "text/plain;charset=utf-8" in target.types()
+    c.wait_for("drag target text/plain;charset=utf-8")
+    inp.fake(BUTTON_RELEASE, 1)
+    assert target.run("XdndDrop"), f"not dropped: {target.heard}"
+    # the target asks for the text and says it is done (run answers)
+    c.wait_for("drag sent")
+    target.run("XdndFinished", timeout=1.0)
+    assert target.dropped == "dragged from Wayland ✓".encode()
+    c.wait_for("drag dropped")
+    c.wait_for("drag finished")
+    assert "XdndLeave" not in target.heard
+
+
+def test_wayland_drag_refused_by_x(xserver, client):
+    c, win = _shown(xserver, client, "refused", "--drag", "not wanted")
+    target = XDropTarget(xserver, 200, 0, accept=False)
+    inp = Input(xserver)
+    _drag_out(xserver, c, inp, 250, 50)
+    assert target.run("XdndPosition"), f"no XDND position: {target.heard}"
+    time.sleep(0.2)                 # the refusal reaches WX11
+    inp.fake(BUTTON_RELEASE, 1)
+    c.wait_for("drag cancelled")
+    assert target.run("XdndLeave"), f"no XdndLeave: {target.heard}"
+    assert "XdndDrop" not in target.heard
+    assert not any(line in ("drag sent", "drag finished") for line in c.heard())
+
+
+def _move(xserver, win, x, y):
+    conn = RawX11Connection(xserver.display_num)
+    conn.send_request(struct.pack("<BxHIHxxii", X_CONFIGURE_WINDOW, 5, win, 0x3, x, y))
+    _reply(conn, conn.send_request(struct.pack("<BxH", X_GET_INPUT_FOCUS, 1)))
+
+
+def test_wayland_drag_passes_over_x(xserver, client):
+    # from one Wayland window over an X window to another Wayland window:
+    # XdndLeave, and the drop lands in the second Wayland client
+    src, _ = _shown(xserver, client, "roundtrip", "--drag", "stays in Wayland")
+    dst, dwin = _shown(xserver, client, "landing", "--drop")
+    _move(xserver, dwin, 100, 200)
+    target = XDropTarget(xserver, 200, 0)
+    inp = Input(xserver)
+    _drag_out(xserver, src, inp, 250, 50)
+    assert target.run("XdndPosition"), f"no XDND position: {target.heard}"
+    inp.fake(MOTION_NOTIFY, x=120, y=220)
+    assert target.run("XdndLeave"), f"no XdndLeave: {target.heard}"
+    dst.wait_for("drag enter text/plain;charset=utf-8")
+    inp.fake(MOTION_NOTIFY, x=125, y=222)
+    time.sleep(0.2)                 # the landing client's accept reaches WX11
+    inp.fake(BUTTON_RELEASE, 1)
+    dst.wait_for("dropped stays in Wayland")
+    src.wait_for("drag finished")
+    assert "XdndDrop" not in target.heard

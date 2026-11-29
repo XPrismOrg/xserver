@@ -84,6 +84,14 @@ grants decide whether they reach the session's clipboard.
   the pointer with the X source's types (text, text/uri-list for files,
   ...), and a drop it takes is fetched from the source and answered with
   XdndFinished (a copy)
+- drag and drop from Wayland clients into X clients: while a Wayland
+  client's drag is over another X client's window that takes drops
+  (XdndAware), WX11 is the XDND source from the dragging client's
+  connection, offering its MIME types (text also as UTF8_STRING, STRING
+  and TEXT); a drop there is fetched from the Wayland client, and the
+  client is told `dnd_drop_performed` and `dnd_finished` (or `cancelled`
+  if the window refuses it). Drags also move between the windows of
+  different Wayland clients
 - windows X lost while covered (no compositor) are repainted on Expose
 
 Buffers are copied into the window with `PutImage` for now.
@@ -93,8 +101,6 @@ Buffers are copied into the window with `PutImage` for now.
 - zero-copy dma-buf: DRI3 `PixmapFromBuffers` and Present, explicit sync
   (`linux-drm-syncobj-v1`), `wp_presentation` feedback
 - touch, and one `wl_seat` per XPrism seat (XInput2)
-- drag and drop from Wayland clients into X clients (smithay's client
-  drag cancels the source on a drop outside Wayland surfaces)
 - one namespace per sandboxed application (today all sandboxed clients
   share `--sandbox-display`)
 

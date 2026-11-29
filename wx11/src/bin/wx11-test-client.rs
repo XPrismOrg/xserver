@@ -32,6 +32,10 @@
 // --drop takes drags dropped on the window in the --mime type (UTF-8 text
 // by default): "drag enter TYPES" (the types, comma-separated), "drag
 // leave", "dropped TEXT".
+// --drag TEXT starts a drag of TEXT (in the --mime type) when a button
+// goes down on the window, and prints what its source is told: "drag
+// target TYPE" (or "drag target none"), "drag sent" (a drop target read
+// it), "drag dropped", "drag finished", "drag cancelled".
 // --paste-late MS waits MS milliseconds before reading a paste and then
 // prints only its length ("pasted-late N"); --copy-stall never writes
 // what it is asked to send, nor closes the pipe ("send stalled").
@@ -39,7 +43,7 @@
 //   wx11-test-client [--title T] [--app-id ID] [--color RRGGBB] [--size WxH]
 //                    [--popup WxH+X+Y [--popup-color RRGGBB] [--grab] [--popup-slide]]
 //                    [--copy TEXT | --copy-bytes N [--copy-stall]]
-//                    [--paste [--paste-late MS]] [--drop] [--mime TYPE]
+//                    [--paste [--paste-late MS]] [--drop] [--drag TEXT] [--mime TYPE]
 //                    [--primary] [--alpha]
 //                    [--security-context APP_ID]
 
@@ -114,6 +118,8 @@ struct App {
     paste: bool,
     /// --drop
     drop_target: bool,
+    /// --drag TEXT
+    drag: Option<String>,
     /// the types of the newest data offer
     offer_mimes: Vec<String>,
     drag_offer: Option<wl_data_offer::WlDataOffer>,
@@ -593,6 +599,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                 if s == "pressed" && app.popup_spec.as_ref().is_some_and(|p| p.grab) {
                     app.open_popup(qh, Some(serial));
                 }
+                if s == "pressed" {
+                    app.start_drag(qh, serial);
+                }
             }
             wl_pointer::Event::Axis { axis, value, .. } => {
                 let a = match axis {
@@ -600,6 +609,60 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                     _ => "horizontal",
                 };
                 say(format!("axis {a} {value}"))
+            }
+            _ => {}
+        }
+    }
+}
+
+/// the source of a --drag
+struct DragText(String);
+
+impl App {
+    /// --drag: drag the text from our surface
+    fn start_drag(&mut self, qh: &QueueHandle<App>, serial: u32) {
+        let (Some(text), Some(manager), Some(device), Some(surface)) = (
+            self.drag.clone(),
+            &self.data_manager,
+            &self.data_device,
+            &self.surface,
+        ) else {
+            return;
+        };
+        let source = manager.create_data_source(qh, DragText(text));
+        source.offer(mime());
+        source.set_actions(wl_data_device_manager::DndAction::Copy);
+        device.start_drag(Some(&source), surface, None, serial);
+        say("drag started".into());
+    }
+}
+
+impl Dispatch<wl_data_source::WlDataSource, DragText> for App {
+    fn event(
+        _: &mut App,
+        source: &wl_data_source::WlDataSource,
+        event: wl_data_source::Event,
+        text: &DragText,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        match event {
+            wl_data_source::Event::Target { mime_type } => say(format!(
+                "drag target {}",
+                mime_type.as_deref().unwrap_or("none")
+            )),
+            wl_data_source::Event::Send { fd, .. } => {
+                send_copy(fd, &text.0);
+                say("drag sent".into());
+            }
+            wl_data_source::Event::DndDropPerformed => say("drag dropped".into()),
+            wl_data_source::Event::DndFinished => {
+                say("drag finished".into());
+                source.destroy();
+            }
+            wl_data_source::Event::Cancelled => {
+                say("drag cancelled".into());
+                source.destroy();
             }
             _ => {}
         }
@@ -889,6 +952,7 @@ fn main() {
     let mut copy = None;
     let mut paste = false;
     let mut drop_target = false;
+    let mut drag = None;
     let mut alpha = false;
     let mut security_context = None;
     let mut primary = false;
@@ -987,6 +1051,7 @@ fn main() {
             }
             "--security-context" => security_context = Some(v),
             "--drop" => drop_target = true,
+            "--drag" => drag = Some(v),
             "--paste" => {
                 paste = true;
                 continue;
@@ -1008,7 +1073,7 @@ fn main() {
                 continue;
             }
             _ => {
-                eprintln!("usage: wx11-test-client [--title T] [--app-id ID] [--color RRGGBB] [--size WxH] [--popup WxH+X+Y [--popup-color RRGGBB] [--grab] [--popup-slide]] [--copy TEXT | --copy-bytes N [--copy-stall]] [--paste [--paste-late MS]] [--drop] [--mime TYPE] [--primary] [--alpha] [--security-context APP_ID] [--subsurface WxH+X+Y [--sub-color RRGGBB] [--sub-desync] [--sub-recolor RRGGBB] [--sub-no-input]]");
+                eprintln!("usage: wx11-test-client [--title T] [--app-id ID] [--color RRGGBB] [--size WxH] [--popup WxH+X+Y [--popup-color RRGGBB] [--grab] [--popup-slide]] [--copy TEXT | --copy-bytes N [--copy-stall]] [--paste [--paste-late MS]] [--drop] [--drag TEXT] [--mime TYPE] [--primary] [--alpha] [--security-context APP_ID] [--subsurface WxH+X+Y [--sub-color RRGGBB] [--sub-desync] [--sub-recolor RRGGBB] [--sub-no-input]]");
                 std::process::exit(2);
             }
         }
@@ -1049,6 +1114,7 @@ fn main() {
         copy,
         paste,
         drop_target,
+        drag,
         offer_mimes: Vec::new(),
         drag_offer: None,
         alpha,
