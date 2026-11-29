@@ -3920,6 +3920,12 @@ drmmode_output_set_property(xf86OutputPtr output, Atom property,
         }
         if (on == drmmode_output->hdr)
             return TRUE;
+        if (on && !modesettingPTR(output->scrn)->atomic_modeset) {
+            xf86DrvMsg(output->scrn->scrnIndex, X_WARNING,
+                       "%s: HDR needs atomic modesetting: set Option \"HDR\" "
+                       "or Option \"Atomic\" in the Device section\n", output->name);
+            return FALSE;
+        }
         if (on && output->scrn->depth < 30)
             xf86DrvMsg(output->scrn->scrnIndex, X_WARNING,
                        "%s: HDR at depth %d bands; use depth 30\n",
