@@ -103,7 +103,8 @@ bits per channel or more, and the built-in compositor shows that output
 in HDR, SDR content with its white at 203 cd/m\(S2. Each such output
 has an \fBHDR\fP property (0 or 1) to change it at run time, for
 example with \fBxrandr \-\-output DP\-1 \-\-set HDR 1\fP. Needs
-atomic modesetting; use depth 30.
+atomic modesetting, which this option turns on unless \fBAtomic\fP is set
+to off (the run-time property then fails); use depth 30.
 .br
 The default is
 .B off.
@@ -189,10 +190,14 @@ The default is
 .TP
 .BI "Option \*qAtomic\*q \*q" boolean \*q
 Use atomic modesetting when the kernel driver supports it.  The default is
-.B on;
-with
-.B off
-the legacy modesetting interface is used.
+.B off,
+or
+.B on
+when the
+.B HDR
+option is on, since HDR output needs atomic modesetting.  Atomic page flips
+have shown old or black frames for a moment during video on some AMD
+hardware.
 .TP
 .SH "SEE ALSO"
 .BR @xservername@ (@appmansuffix@),

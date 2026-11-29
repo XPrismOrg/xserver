@@ -100,7 +100,8 @@ while SDR content stays as it was. See [doc/color.md](doc/color.md).
 
 ### Modern display handling
 
-Atomic modesetting is on by default, each output is composed at most
+Atomic modesetting is available (Option "Atomic"; off by default, see
+[doc/troubleshooting.md](doc/troubleshooting.md)), each output is composed at most
 once per refresh, and variable refresh rate (FreeSync) works.
 
 ### GPUs, the standard way
@@ -297,6 +298,7 @@ from X-NAMESPACE, whose changes keep compatibility.
 - [doc/xprism-color-protocol.md](doc/xprism-color-protocol.md): the XPRISM-COLOR extension
 - [doc/xprism-scene-protocol.md](doc/xprism-scene-protocol.md): the XPRISM-SCENE extension
 - [doc/pal.md](doc/pal.md): the platform abstraction layer
+- [doc/troubleshooting.md](doc/troubleshooting.md): problems seen on real desktops and their fixes
 - [wx11/README.md](wx11/README.md): WX11, Wayland applications on XPrism
 - [XPrism Control](https://github.com/XPrismOrg/xprism-control): the control panel and `xprismctl`
 - [CHANGES-FROM-XORG.md](CHANGES-FROM-XORG.md): every difference from the X.Org Server

@@ -68,22 +68,22 @@ own clipboard and cannot see or reach the windows, input or screen
 contents of other namespaces. XPrism adds:
 
 - **Launcher-assigned identity.** A sandbox launcher hands the server a
-  listening socket bound to a namespace and an application ID (bba3835a2,
-  33b8131fc). Clients connecting through it are placed there before their
+  listening socket bound to a namespace and an application ID (c5a6848e4,
+  50b478a24). Clients connecting through it are placed there before their
   first request and cannot choose another identity. The launcher can also
-  set a capability ceiling for the socket (10c7c2614).
+  set a capability ceiling for the socket (53c76dc99).
 - **Peer identity at connect time.** Each client's uid, gid and pid are
-  read once, when it connects, and kept (91370b938).
+  read once, when it connects, and kept (3c67d6393).
 - **Runtime management.** The X-NAMESPACE extension (below) creates and
   deletes namespaces, manages their auth tokens, listeners and grants,
   and reports which namespace and application a client belongs to.
 - **Clipboard across namespaces.** Grants open the session clipboard to a
-  namespace (2a2b5a4cb), including large transfers with INCR (2a719455c).
+  namespace (69170655c), including large transfers with INCR (9e66c697a).
 - **Flatpak.** `classify flatpak` in the configuration gives each Flatpak
   application a transient namespace of its own, recognised by its cgroup
-  (e69232014). The cgroup only ever moves a client out of the root
+  (8072a7c2e). The cgroup only ever moves a client out of the root
   namespace, never into it.
-- Auth cookies are no longer printed at startup (75aaf13d6).
+- Auth cookies are no longer printed at startup (44f5997cd).
 
 **Capabilities** ([doc/capabilities.md](doc/capabilities.md)): twelve
 permissions, each checked where the protocol performs the action:
@@ -104,32 +104,32 @@ permissions, each checked where the protocol performs the action:
 | `compositor.legacy` | Taking over from the built-in compositor |
 
 - Granted per namespace, limited per launcher socket, changeable at run
-  time (ac8139bd1, 10c7c2614).
-- Enforced by default (70c7c82b4). `-capmode audit` only logs what would
+  time (ba07c6f5a, 53c76dc99).
+- Enforced by default (eebaf5093). `-capmode audit` only logs what would
   be refused; `-capmode off` disables the checks.
 - **Permission prompts.** A permission agent can be asked when a client
   needs a capability it lacks, and can allow or deny it once or for as
-  long as the application runs (f70232ed9, d2ed91c68).
+  long as the application runs (abcce8b75, 1ddefd439).
 - **Scoped automation.** A namespace may inject input into one
   application only, through a seat of its own that the server creates and
-  removes (7b7b83657).
+  removes (22d8804db).
 - **Keyboard and focus rules.** The keyboard and held modifiers belong to
-  the focused client (80adc610d, 41356f78a); which window has the focus
-  is hidden from confined clients (262a0c673); the active client may warp
-  the pointer and receive raw events (5695120f1); a confined client's
-  input seats are removed with it (83e0fc19f).
+  the focused client (3799ff1ef, dd1f80103); which window has the focus
+  is hidden from confined clients (f5fbdb5e9); the active client may warp
+  the pointer and receive raw events (6f9937680); a confined client's
+  input seats are removed with it (bf67d54f7).
 - **Reading inferiors.** Reading one's own window together with another
-  client's window inside it needs `capture.window` (bcdbc1552).
+  client's window inside it needs `capture.window` (e085a338a).
 - **Legacy access is logged.** Every client with unrestricted access is
   logged when it connects, and so is a server running without any policy
-  (679d80dbc).
+  (3a47aa018).
 - **Extension audit.** Every built-in extension was reviewed for confined
   clients. Unreviewed extensions (driver extensions, new ones) are hidden
   from them unless the namespace allows them with `allow-extension`
-  (dbc712fe6).
+  (82b387da6).
 - **RandR write access.** RandR looks up the objects a request changes
   with write access, so SELinux and other XACE policies see the change as
-  a write (4e749a551).
+  a write (a83f3b077).
 
 New namespace configuration keywords: `grant`, `allow-extension`,
 `classify` and `inject-into`.
@@ -137,27 +137,27 @@ New namespace configuration keywords: `grant`, `allow-extension`,
 ### Built-in compositor
 
 [doc/compositor.md](doc/compositor.md). The server composites windows
-itself; no external compositor is needed (933935481, enabled by default
-in db2711525).
+itself; no external compositor is needed (c15bf93a2, enabled by default
+in e1d76c20c).
 
 - ARGB windows and `_NET_WM_WINDOW_OPACITY` work out of the box.
 - The window manager sets per-window opacity, transforms, rounded
   corners, drop shadows and background blur through XPRISM-SCENE
-  (f42759413, 5c44abf02, 70cf63e76); input follows transforms
-  (2c5a01f8e).
+  (89333af57, f293ab694, 61ac59c61); input follows transforms
+  (b7c4ba93e).
 - Only the changed area is repainted; a restack repaints only the
-  overlaps it changes (950adb414).
+  overlaps it changes (59d2cd2e4).
 - Each output is composed at most once per refresh, each at its own rate
-  (a55a9854e).
+  (816254bfa).
 - Fullscreen windows are shown directly, without composition, and can be
-  page-flipped by Present (17740450d).
+  page-flipped by Present (9a9302b65).
 - Pending changes are composed before any client reads the screen, so
   `GetImage` and the core protocol give the same results as without a
   compositor; the X Test Suite passes with the compositor on and off
-  (aa6d3d3d8, 476874932).
+  (cc5082682, cc3fe8e5b).
 - External compositors (picom, KWin, Mutter) still work: the built-in
   one hands the screen over and takes it back when they exit.
-- Works with Xinerama, each screen composing its own part (0e39040f6).
+- Works with Xinerama, each screen composing its own part (5b485f53b).
 - `-compositor off` turns it off.
 
 ### Colour management and HDR
@@ -165,32 +165,35 @@ in db2711525).
 [doc/color.md](doc/color.md).
 
 - Applications describe their windows' colour space with XPRISM-COLOR
-  (2a687be7c): sRGB, Display P3, BT.2020 or custom primaries; sRGB,
+  (5832e34dd): sRGB, Display P3, BT.2020 or custom primaries; sRGB,
   gamma 2.2, linear, PQ or HLG transfer functions; HDR luminance.
 - The compositor converts each window for its output, on the GPU with
-  glamor (2b46c353d), with gamut and tone mapping.
+  glamor (d5fc6c5fd), with gamut and tone mapping.
 - Outputs can be sRGB, wide-gamut SDR or HDR (PQ, HLG), one colour space
-  per CRTC (d4537eea8, 898cdf54a, e851786a4). Applications are told when
-  an output's space changes (bdacc4504).
+  per CRTC (98adee191, 8dc9abcd5, b2e75d521). Applications are told when
+  an output's space changes (87b9bc20b).
 - With glamor, composition happens in linear light in half float
-  (9e134dbef).
+  (d0992bec7).
 - The software cursor, hardware cursors and redrawn root tiles are
-  converted too (81e54e0a6, 38e07bbf3).
+  converted too (6e1d58bb8, e32150f5d).
 
 ### Display
 
-- **Atomic modesetting by default** in the modesetting driver
-  (aad000dee), with a fix for turning CRTCs and outputs off (67466acc3).
+- **Atomic modesetting** in the modesetting driver fixed for turning
+  CRTCs and outputs off (0cecf64e4). It was the default from 26.11.01
+  (c0f51ac7a) and is off by default again, as upstream, after it made
+  video blink on AMD hardware (see doc/troubleshooting.md); Option "HDR"
+  turns it on.
 - **HDR monitors** detected from their EDID and driven in BT.2020 with
-  PQ or HLG (d4dd4ad1c), and **wide-gamut SDR monitors** shown in their
-  own primaries (7278673f7). Both are off by default.
+  PQ or HLG (c01208d14), and **wide-gamut SDR monitors** shown in their
+  own primaries (d9897eeec). Both are off by default.
 - **Extended dynamic range (EDR)** on laptop panels: while a window
   shows HDR or extended sRGB content, the backlight is raised and SDR
   content dimmed by as much, so highlights are brighter and SDR white is
   unchanged (`Option "EDR"`, off by default).
 - **Variable refresh rate** reaches the driver again: an XLibre bug
   dropped `_VARIABLE_REFRESH` whenever Xinerama was compiled in but not
-  used (c362bc782).
+  used (32947b997).
 - **GPUs the standard way**: a GPU on a modern kernel display driver
   (amdgpu, i915, xe, nvidia) gets no vendor X driver in the automatic
   configuration. modesetting drives its displays, glamor accelerates it
@@ -224,7 +227,7 @@ in db2711525).
 
 [wx11/README.md](wx11/README.md). WX11 is a separate program that runs
 Wayland applications as ordinary X windows, managed by any X11 window
-manager (a7d77194a and following):
+manager (b94a78f6d and following):
 
 - toplevels and popups, with popups kept on screen;
 - keyboard and pointer input;
@@ -238,20 +241,20 @@ manager (a7d77194a and following):
 
 ### Xvfb, glamor and Present
 
-- Xvfb gives each screen its own CRTCs, sized to the screen (1c2242b4e),
-  and places Xinerama screens side by side (`-origin`, a096fe620).
+- Xvfb gives each screen its own CRTCs, sized to the screen (9e8392773),
+  and places Xinerama screens side by side (`-origin`, 46a8876e2).
 - Xvfb takes an output colour space per screen or per CRTC
   (`-colorspace`, `-crtccolorspace`), and simulates an EDR backlight
   (`-edr`).
 - Explicit sync (`PresentPixmapSynced`) with Xvfb and glamor on a render
-  node (906e39e52).
-- glamor runs Render's convolution filter on the GPU (1634f6162).
+  node (98cbdf3ca).
+- glamor runs Render's convolution filter on the GPU (852f03dc2).
 
 ### Platform abstraction layer
 
 [doc/pal.md](doc/pal.md). Operating-system specific code is moved behind
-one interface with a backend per OS (3d4890215): peer credentials,
-process command lines (3929632df) and sandbox detection are done; session
+one interface with a backend per OS (d2e378b08): peer credentials,
+process command lines (dad5086f0) and sandbox detection are done; session
 and device handling have the interface only. A test fails when new
 OS-specific `#if`s appear outside the layer.
 
@@ -326,10 +329,10 @@ For debugging and measurement; none is needed in normal use.
 ### New tools
 
 - [xns-listen](utils/xns-listen/README.md): creates a namespace listener
-  socket for a sandbox launcher, for example around bubblewrap (c01e92fb9).
+  socket for a sandbox launcher, for example around bubblewrap (cf3762b23).
 - [xprism-permission-agent](utils/xprism-permission-agent/README.md):
   asks the user when an application needs a permission it lacks
-  (d2ed91c68).
+  (1ddefd439).
 
 ### Removed
 
@@ -338,19 +341,19 @@ with the security model:
 
 | Removed | Commit | Why |
 |---|---|---|
-| SECURITY extension | 3249d4780 | Replaced by namespaces and capabilities |
-| Xnest | 3d053de49 | Xephyr does the same with full extension support |
-| HAL hotplug backend | 757f88f9d | Unmaintained, replaced by udev around 2010 |
-| AGP GART | ea9f2ff72 | Only DRI1 and pre-KMS drivers used it; stubs remain so binary drivers still load |
-| APM on Linux | d7161b8b4 | 32-bit x86 only, replaced by ACPI (which stays) |
-| DGA extension | 22786338f | Direct framebuffer and input access bypasses the window system |
-| XvMC | 98013c987 | Superseded by VA-API and VDPAU |
-| vgahw module | 5d5ced4a9 | Only pre-KMS drivers used it |
-| int10, x86emu, VBE | be636f638 | Ran the video BIOS for pre-KMS drivers; XPrism uses KMS |
-| DRI1 | 4793b1c05 | No kernel driver uses it; superseded by DRI2 and DRI3 |
-| XQuartz (macOS), rootless, PseudoramiX | 7115ebee1 | XPrism targets Linux and the BSDs |
-| XWin (Windows) | 09ac1dd99 | Same |
-| macOS and Cygwin support | 964257264 | Same |
+| SECURITY extension | 4e83b5c03 | Replaced by namespaces and capabilities |
+| Xnest | d53abf457 | Xephyr does the same with full extension support |
+| HAL hotplug backend | 752b1edba | Unmaintained, replaced by udev around 2010 |
+| AGP GART | e76ee2f5e | Only DRI1 and pre-KMS drivers used it; stubs remain so binary drivers still load |
+| APM on Linux | b180667f6 | 32-bit x86 only, replaced by ACPI (which stays) |
+| DGA extension | 29ab02e36 | Direct framebuffer and input access bypasses the window system |
+| XvMC | aa90b4065 | Superseded by VA-API and VDPAU |
+| vgahw module | bad655418 | Only pre-KMS drivers used it |
+| int10, x86emu, VBE | 2fde66021 | Ran the video BIOS for pre-KMS drivers; XPrism uses KMS |
+| DRI1 | 2cf6ec22f | No kernel driver uses it; superseded by DRI2 and DRI3 |
+| XQuartz (macOS), rootless, PseudoramiX | 57d067c47 | XPrism targets Linux and the BSDs |
+| XWin (Windows) | ae7d4d6ab | Same |
+| macOS and Cygwin support | 12acef80b | Same |
 
 About 132,000 lines are removed in total.
 
@@ -361,23 +364,23 @@ X.Org Server:
 
 | Area | Fix | Commit |
 |---|---|---|
-| dix | `_VARIABLE_REFRESH` never reached the driver when Xinerama was compiled in but unused, so VRR never turned on | c362bc782 |
-| dix | A window being destroyed could keep freed pixmaps | 1d707282a |
-| dix | `FakeClientID()` lost the client bits for a zero id | 8defc17e5 |
-| dix | The no-owner `SelectionNotify` now names the selection asked for | e97551408 |
-| Xi | `XIPassiveGrabDevice` byte-swapped the event mask, which must not be swapped | fd32c53f3, d72530ad3 |
-| RandR | Changes were looked up with read access only | 4e749a551 |
-| os | Servers starting at the same time could remove each other's sockets | 2691e3fc4 |
-| glamor | Depth-15 pixmaps failed on GLES | 149dcb396 |
-| glamor | A convolved source was downloaded only in part before falling back | 616689c2c |
-| Xephyr | Crashed or lost its host connection when the host had no GLX | b71c2ae4b, 320a2eaca |
-| Xvfb | The framebuffer file missed the last drawing (OpenBSD) | 973824db4 |
-| modesetting | CRTCs and outputs were not turned off with atomic modesetting | 67466acc3 |
-| modesetting | Window keys registered on GPU screens; probed DRM node recorded too late | f3e5059d7, 2ce10df53 |
-| xfree86 | GPU hotplug: platform device slots, PCI scan, `CreateScreenResources` check, failed PreInit | e55b78500, d1743654d, 09840282d, d41f9030c, 06ce0c9ac |
-| xfree86 | `ServerLayout` options, `OutputClass` `HotplugDriver`, empty `-configdir` | 6044621ec, 4ea216425, 0a4790010, 090cd5e8d |
-| man pages | Markup, typos and module path | beacf6dad, 41507867d |
-| tests | A crashed unit test was reported as passing | f64e3a224 |
+| dix | `_VARIABLE_REFRESH` never reached the driver when Xinerama was compiled in but unused, so VRR never turned on | 32947b997 |
+| dix | A window being destroyed could keep freed pixmaps | 23f5a30d6 |
+| dix | `FakeClientID()` lost the client bits for a zero id | e1a31bd79 |
+| dix | The no-owner `SelectionNotify` now names the selection asked for | c0a422a61 |
+| Xi | `XIPassiveGrabDevice` byte-swapped the event mask, which must not be swapped | 9132f74dc, 9b166c5a4 |
+| RandR | Changes were looked up with read access only | a83f3b077 |
+| os | Servers starting at the same time could remove each other's sockets | 717576a42 |
+| glamor | Depth-15 pixmaps failed on GLES | 997144932 |
+| glamor | A convolved source was downloaded only in part before falling back | d524bc2f3 |
+| Xephyr | Crashed or lost its host connection when the host had no GLX | be7276131, 8aedda376 |
+| Xvfb | The framebuffer file missed the last drawing (OpenBSD) | 5cd4abfea |
+| modesetting | CRTCs and outputs were not turned off with atomic modesetting | 0cecf64e4 |
+| modesetting | Window keys registered on GPU screens; probed DRM node recorded too late | 1c764c5b9, c0e07589e |
+| xfree86 | GPU hotplug: platform device slots, PCI scan, `CreateScreenResources` check, failed PreInit | 38dcfcf47, 0a7b5a480, d85dd8d96, 2a6d4e01d, d94d04863 |
+| xfree86 | `ServerLayout` options, `OutputClass` `HotplugDriver`, empty `-configdir` | e72d90b93, 9b6e980db, 7fd772a77, 4384a2760 |
+| man pages | Markup, typos and module path | 4955f953b, ca240aea1 |
+| tests | A crashed unit test was reported as passing | 8cd96d573 |
 
 ### Platforms, testing and releases
 

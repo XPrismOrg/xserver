@@ -1535,10 +1535,14 @@ PreInit(ScrnInfoPtr pScrn, int flags)
     ret = drmSetClientCap(ms->fd, DRM_CLIENT_CAP_ATOMIC, 0);
     ms->atomic_modeset_capable = (ret == 0);
 
-    /* XPrism: atomic modesetting is the default where the kernel driver
-       supports it (test/pyxtest/test_kms.py); Option "Atomic" "false"
-       selects the legacy interface. */
-    if (xf86ReturnOptValBool(ms->drmmode.Options, OPTION_ATOMIC, TRUE)) {
+    /* Atomic modesetting is off unless asked for, as upstream has it.
+       XPrism had it on by default from 26.11.01 until on real hardware
+       (AMD Renoir, amdgpu) Present flips with it showed an old or black
+       frame for a moment, many times a minute during video: see
+       doc/troubleshooting.md. HDR is only sent in atomic commits, so
+       Option "HDR" turns it on as well. */
+    Bool atomic_default = xf86ReturnOptValBool(ms->drmmode.Options, OPTION_HDR, FALSE);
+    if (xf86ReturnOptValBool(ms->drmmode.Options, OPTION_ATOMIC, atomic_default)) {
         Bool asked = xf86IsOptionSet(ms->drmmode.Options, OPTION_ATOMIC);
 
         ret = drmSetClientCap(ms->fd, DRM_CLIENT_CAP_ATOMIC, 2);

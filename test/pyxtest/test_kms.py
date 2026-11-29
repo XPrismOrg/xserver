@@ -102,7 +102,7 @@ def device_lock():
         os.close(fd)
 
 
-# None: no option, which must select atomic modesetting (the default)
+# None: no option, which must select the legacy interface (the default)
 @pytest.fixture(params=[True, False, None], ids=["atomic", "legacy", "default"])
 def server(request, vkms, device_lock, tmp_path, monkeypatch):
     node, seat = vkms
@@ -131,7 +131,7 @@ EndSection
     srv.start()
     try:
         text = log.read_text(errors="replace")
-        assert ("Atomic modesetting enabled" in text) == (request.param is not False), text[-2000:]
+        assert ("Atomic modesetting enabled" in text) == (request.param is True), text[-2000:]
         yield srv, node, log
     finally:
         srv.stop()
