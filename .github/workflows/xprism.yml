@@ -122,7 +122,12 @@ jobs:
             # the servers' own output goes to temporary files
             - name: sanitizer reports
               if: failure()
-              run: cat /tmp/san.* || echo "none written"
+              run: |
+                cat /tmp/san.* 2>/dev/null || true
+                cd /tmp
+                for f in $(grep -lE 'runtime error|Sanitizer|Fatal server|Caught signal|Segmentation' xserver-* 2>/dev/null | head -5); do
+                    echo "=== $f"; tail -n 80 "$f"
+                done
 
     freebsd:
         runs-on: ubuntu-latest
