@@ -51,8 +51,7 @@ jobs:
                     ${{ env.X11_BUILD_DIR }}/xts
                     ${{ env.X11_BUILD_DIR }}/piglit
                     ${{ env.X11_BUILD_DIR }}/goxproto
-                key: ${{ runner.name }}-x11-deps-${{ hashFiles('.github/scripts/ubuntu/install-prereq.sh') }}
-                restore-keys: ${{ runner.name }}-x11-deps-
+                key: ${{ runner.name }}-x11-deps-${{ hashFiles('.github/scripts/ubuntu/install-prereq.sh', '.github/scripts/conf.sh') }}
 
             - name: build and test
               run:  .github/scripts/ubuntu/run-xserver-build-and-test.sh
@@ -92,8 +91,7 @@ jobs:
                     ${{ env.X11_BUILD_DIR }}/xts
                     ${{ env.X11_BUILD_DIR }}/piglit
                     ${{ env.X11_BUILD_DIR }}/goxproto
-                key: ${{ runner.name }}-x11-deps-${{ hashFiles('.github/scripts/ubuntu/install-prereq.sh') }}
-                restore-keys: ${{ runner.name }}-x11-deps-
+                key: ${{ runner.name }}-x11-deps-${{ hashFiles('.github/scripts/ubuntu/install-prereq.sh', '.github/scripts/conf.sh') }}
 
             - name: build and test
               run:  .github/scripts/ubuntu/run-xserver-build-and-test.sh
@@ -203,8 +201,7 @@ jobs:
                     ${{ env.X11_BUILD_DIR }}/xts
                     ${{ env.X11_BUILD_DIR }}/piglit
                     ${{ env.X11_BUILD_DIR }}/goxproto
-                key: ${{ runner.name }}-x11-deps-${{ hashFiles('.github/scripts/ubuntu/install-prereq.sh') }}
-                restore-keys: ${{ runner.name }}-x11-deps-
+                key: ${{ runner.name }}-x11-deps-${{ hashFiles('.github/scripts/ubuntu/install-prereq.sh', '.github/scripts/conf.sh') }}
 
             - name: X11 prereqs
               run: .github/scripts/ubuntu/install-prereq.sh
@@ -295,8 +292,7 @@ jobs:
                     ${{ env.X11_PREFIX }}
                     ${{ env.X11_BUILD_DIR }}/xts
                     ${{ env.X11_BUILD_DIR }}/piglit
-                key: ${{ runner.name }}-x11-deps-${{ hashFiles('.github/scripts/ubuntu/install-prereq.sh') }}
-                restore-keys: ${{ runner.name }}-x11-deps-
+                key: ${{ runner.name }}-x11-deps-${{ hashFiles('.github/scripts/ubuntu/install-prereq.sh', '.github/scripts/conf.sh') }}
 
             - name: build and test
               run:  .github/scripts/ubuntu/run-xserver-build-and-test.sh
@@ -336,8 +332,7 @@ jobs:
               with:
                   path: |
                       ${{ env.X11_PREFIX }}
-                  key: ${{ runner.name }}-x11-deps-${{ hashFiles('.github/scripts/ubuntu/install-prereq.sh') }}
-                  restore-keys: ${{ runner.name }}-x11-deps-
+                  key: ${{ runner.name }}-x11-deps-${{ hashFiles('.github/scripts/ubuntu/install-prereq.sh', '.github/scripts/conf.sh') }}
 
             - name: install X11 prerequisites
               run: .github/scripts/ubuntu/install-prereq.sh
@@ -385,8 +380,7 @@ jobs:
               with:
                 path: |
                     ${{ env.X11_PREFIX }}
-                key: ${{ runner.name }}-x11-deps-xorgproto-${{ hashFiles('.github/scripts/ubuntu/run-pyxtest-valgrind.sh') }}
-                restore-keys: ${{ runner.name }}-x11-deps-xorgproto-
+                key: ${{ runner.name }}-x11-deps-xorgproto-${{ hashFiles('.github/scripts/ubuntu/run-pyxtest-valgrind.sh', '.github/scripts/conf.sh') }}
 
             - name: build and run pyxtest under valgrind
               run:  .github/scripts/ubuntu/run-pyxtest-valgrind.sh
@@ -613,6 +607,10 @@ jobs:
               if: needs.build-sdk-image.outputs.artifact == 'true'
               run: tar -xf sdk-artifact/xserver-sdk.tar -C /opt
 
+            - name: libdrm with omap
+              if: startsWith(matrix.driver, 'video-omap:')
+              run: .github/scripts/ubuntu/install-prereq-drivers.sh
+
             - name: compile driver ${{ matrix.driver }}
               run: .github/scripts/ubuntu/compile-driver-single.sh ${{ matrix.driver }}
 
@@ -639,8 +637,7 @@ jobs:
                     ${{ env.X11_PREFIX }}
                     ${{ env.X11_BUILD_DIR }}/xts
                     ${{ env.X11_BUILD_DIR }}/piglit
-                key: ${{ runner.name }}-x11-deps-${{ hashFiles('.github/scripts/mingw32/cross-prereqs-build.sh') }}
-                restore-keys: ${{ runner.name }}-x11-deps-
+                key: ${{ runner.name }}-x11-deps-${{ hashFiles('.github/scripts/mingw32/cross-prereqs-build.sh', '.github/scripts/conf.sh') }}
 
             - name: install crosscompiler
               run: sudo apt-get install -y mingw-w64-tools gcc-mingw-w64 gcc-mingw-w64-i686 libz-mingw-w64-dev
@@ -684,8 +681,7 @@ jobs:
               with:
                 path: |
                     ${{ env.X11_PREFIX }}
-                key: ${{ runner.os }}-x11-deps-${{ hashFiles('.github/scripts/macos/install-prereq.sh') }}
-                restore-keys: ${{ runner.os }}-x11-deps-
+                key: ${{ runner.os }}-x11-deps-${{ hashFiles('.github/scripts/macos/install-prereq.sh', '.github/scripts/conf.sh') }}
 
             - name: generic prereq
               run:  .github/scripts/macos/install-prereq.sh
@@ -1050,7 +1046,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                rhelver: ['9', '10']
+                rhelver: ['10']
         container:
             # AlmaLinux is an ABI-identical RHEL rebuild; it stands in for
             # RHEL here since the real UBI images can't enable CRB without
