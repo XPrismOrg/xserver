@@ -233,6 +233,10 @@ def test_window_manager_resizes(xserver, client):
     c.wait_for("configure 120 90")
     c.wait_for("drawn 120 90")
     assert _geometry(conn, win) == (120, 90)
+    # "drawn" is WX11's frame callback; the server may not have drawn yet
+    end = time.monotonic() + 5
+    while _pixel(conn, win, 110, 80) != 0xff0000 and time.monotonic() < end:
+        time.sleep(0.05)
     assert _pixel(conn, win, 110, 80) == 0xff0000
 
 
