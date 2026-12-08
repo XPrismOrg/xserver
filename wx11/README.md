@@ -39,7 +39,21 @@ the namespace. Without `--sandbox-display` such clients get an ordinary
 connection, and WX11 says so. Sandboxed clients cannot create security
 contexts themselves. Their copy and paste go through their own X
 connection too, so the namespace's `clipboard.read` and `clipboard.write`
-grants decide whether they reach the session's clipboard.
+grants decide whether they reach the session's clipboard. Wayland clients
+would normally paste from each other directly; before an application of
+another sandbox gets the focus, WX11 takes a copy of the selection and
+offers it itself, so that the same grants apply (up to 32 types of 64 MiB).
+Drag and drop is not limited: the user moves the data.
+
+With `--sandbox-per-app` every sandboxed application gets a namespace of
+its own instead, so sandboxes are also kept apart from each other. WX11
+runs [`xns-listen`](../utils/xns-listen/README.md) for each (from `PATH`,
+or `WX11_XNS_LISTEN`); the namespaces last as long as WX11. Their grants,
+the same for all, come from `--sandbox-grant`:
+
+```
+wx11 --sandbox-per-app --sandbox-grant clipboard.read
+```
 
 ## What works
 
@@ -119,8 +133,6 @@ Buffers:
 - explicit sync (`linux-drm-syncobj-v1`), `wp_presentation` feedback;
   dma-bufs under subsurfaces without a copy
 - touch, and one `wl_seat` per XPrism seat (XInput2)
-- one namespace per sandboxed application (today all sandboxed clients
-  share `--sandbox-display`)
 
 ## Tests
 

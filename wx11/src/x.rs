@@ -524,6 +524,13 @@ impl XSide {
     }
 
     /// own a selection on behalf of a Wayland client
+    /// the owner this connection sees: in a namespace without the
+    /// clipboard grant, not the session's
+    pub fn selection_owner(&self, which: Sel) -> Option<u32> {
+        let cookie = self.conn.get_selection_owner(self.selection_atom(which));
+        Some(cookie.ok()?.reply().ok()?.owner)
+    }
+
     pub fn own_clipboard(&self, which: Sel) {
         let _ = self.conn.set_selection_owner(
             self.sel_win,

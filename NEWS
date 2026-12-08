@@ -1,6 +1,8 @@
 ### xprism-xserver 26.12.01
 
 wx11: maximize, fullscreen, minimize, moving and resizing from an application's own title bar, dialogs above their parent, and application cursors
+wx11: --sandbox-per-app gives every sandboxed application a namespace of its own
+security: wx11 let Wayland clients paste from each other past the namespaces' clipboard grants
 Xinerama: byte-swapped clients acted on the first screen only
 Xnamespace: confined clients get BadAtom for a selection that is no atom
 render: misaligned read when adding glyphs
