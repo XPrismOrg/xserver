@@ -53,7 +53,7 @@
 //                    [--popup WxH+X+Y [--popup-color RRGGBB] [--grab] [--popup-slide]]
 //                    [--copy TEXT | --copy-bytes N [--copy-stall]]
 //                    [--paste [--paste-late MS]] [--drop] [--drag TEXT] [--mime TYPE]
-//                    [--primary] [--alpha]
+//                    [--primary] [--alpha] [--cursor RRGGBB] [--move] [--maximize] [--fullscreen] [--minimize]
 //                    [--security-context APP_ID]
 //                    [--dmabuf CARD [--frames N] [--dmabuf-bad]]
 
@@ -138,6 +138,11 @@ struct App {
     drag_offer: Option<wl_data_offer::WlDataOffer>,
     alpha: bool,
     primary: bool,
+    /// --cursor RRGGBB
+    cursor: Option<u32>,
+    /// --move: drag the window by its surface
+    move_me: bool,
+    toplevel: Option<xdg_toplevel::XdgToplevel>,
     primary_manager:
         Option<zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1>,
     primary_device: Option<zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1>,
@@ -637,7 +642,19 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for App {
         _: &QueueHandle<App>,
     ) {
         match event {
-            xdg_toplevel::Event::Configure { width, height, .. } => {
+            xdg_toplevel::Event::Configure {
+                width,
+                height,
+                states,
+            } => {
+                // 1 maximized, 2 fullscreen
+                for s in states.as_chunks::<4>().0 {
+                    match u32::from_ne_bytes(*s) {
+                        1 => say("maximized".into()),
+                        2 => say("fullscreen".into()),
+                        _ => {}
+                    }
+                }
                 if width > 0 && height > 0 {
                     say(format!("configure {width} {height}"));
                 }
@@ -805,7 +822,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for App {
 impl Dispatch<wl_pointer::WlPointer, ()> for App {
     fn event(
         app: &mut App,
-        _: &wl_pointer::WlPointer,
+        pointer: &wl_pointer::WlPointer,
         event: wl_pointer::Event,
         _: &(),
         _: &Connection,
@@ -813,11 +830,12 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
     ) {
         match event {
             wl_pointer::Event::Enter {
+                serial,
                 surface,
                 surface_x,
                 surface_y,
-                ..
             } => {
+                app.set_cursor(pointer, serial, qh);
                 let what = if app.is_popup(&surface) {
                     " popup"
                 } else if app.is_sub(&surface) {
@@ -847,6 +865,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                 if s == "pressed" && app.popup_spec.as_ref().is_some_and(|p| p.grab) {
                     app.open_popup(qh, Some(serial));
                 }
+                if s == "pressed" && app.move_me {
+                    if let (Some(top), Some(seat)) = (&app.toplevel, &app.seat) {
+                        top._move(seat, serial);
+                    }
+                }
                 if s == "pressed" {
                     app.start_drag(qh, serial);
                 }
@@ -867,6 +890,18 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
 struct DragText(String);
 
 impl App {
+    /// --cursor: an 8x8 cursor of one colour, hotspot 2,3
+    fn set_cursor(&mut self, pointer: &wl_pointer::WlPointer, serial: u32, qh: &QueueHandle<App>) {
+        let Some(color) = self.cursor else {
+            return;
+        };
+        let surface = self.compositor.as_ref().unwrap().create_surface(qh, ());
+        pointer.set_cursor(serial, Some(&surface), 2, 3);
+        self.fill(&surface, (8, 8), color, qh);
+        surface.commit();
+        say("cursor set".into());
+    }
+
     /// --drag: drag the text from our surface
     fn start_drag(&mut self, qh: &QueueHandle<App>, serial: u32) {
         let (Some(text), Some(manager), Some(device), Some(surface)) = (
@@ -1291,6 +1326,11 @@ fn main() {
     let mut alpha = false;
     let mut security_context = None;
     let mut primary = false;
+    let mut cursor = None;
+    let mut move_me = false;
+    let mut maximize = false;
+    let mut fullscreen = false;
+    let mut minimize = false;
     let mut sub_spec = None;
     let mut dmabuf = None;
     let mut frames = 0;
@@ -1301,6 +1341,10 @@ fn main() {
             "--grab",
             "--popup-slide",
             "--paste",
+            "--move",
+            "--maximize",
+            "--fullscreen",
+            "--minimize",
             "--drop",
             "--alpha",
             "--primary",
@@ -1406,6 +1450,23 @@ fn main() {
             "--frames" => frames = v.parse().expect("--frames N"),
             "--drop" => drop_target = true,
             "--drag" => drag = Some(v),
+            "--cursor" => cursor = Some(u32::from_str_radix(&v, 16).expect("--cursor RRGGBB")),
+            "--move" => {
+                move_me = true;
+                continue;
+            }
+            "--maximize" => {
+                maximize = true;
+                continue;
+            }
+            "--fullscreen" => {
+                fullscreen = true;
+                continue;
+            }
+            "--minimize" => {
+                minimize = true;
+                continue;
+            }
             "--paste" => {
                 paste = true;
                 continue;
@@ -1473,6 +1534,9 @@ fn main() {
         drag_offer: None,
         alpha,
         primary,
+        cursor,
+        move_me,
+        toplevel: None,
         primary_manager: None,
         primary_device: None,
         dmabuf,
@@ -1515,9 +1579,23 @@ fn main() {
     if !app_id.is_empty() {
         top.set_app_id(app_id);
     }
+    if maximize {
+        top.set_maximized();
+    }
+    if fullscreen {
+        top.set_fullscreen(None);
+    }
     surface.commit();
     app.surface = Some(surface);
     app.xdg_surface = Some(xs);
+    app.toplevel = Some(top.clone());
+    if minimize {
+        // once the window is there
+        for _ in 0..3 {
+            queue.roundtrip(&mut app).expect("roundtrip");
+        }
+        top.set_minimized();
+    }
 
     while !app.exit {
         if queue.blocking_dispatch(&mut app).is_err() {

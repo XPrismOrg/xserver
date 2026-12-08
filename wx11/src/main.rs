@@ -40,17 +40,20 @@ use smithay::input::keyboard::{FilterResult, KeyboardHandle, XkbConfig};
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, GrabStartData as PointerGrabStartData, MotionEvent, PointerHandle,
 };
+use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData};
 use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{
     EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
 };
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use smithay::reexports::wayland_server::protocol::wl_callback::WlCallback;
 use smithay::reexports::wayland_server::protocol::wl_data_device_manager::DndAction;
 use smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource;
+use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
 use smithay::reexports::wayland_server::protocol::wl_seat::WlSeat;
 use smithay::reexports::wayland_server::protocol::wl_shm;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -176,6 +179,11 @@ pub struct State {
     primary_selection: PrimarySelectionState,
     keyboard: KeyboardHandle<State>,
     pointer: PointerHandle<State>,
+    /// the cursor the focused client set, and the window showing it
+    cursor: CursorImageStatus,
+    cursor_window: Option<u32>,
+    /// the X button held last: moving a window needs it
+    button: u8,
     /// WX11's own connection (clipboard, keyboard layout)
     x: Rc<XSide>,
     /// each Wayland client's X connection, and its event source
@@ -230,6 +238,10 @@ impl CompositorHandler for State {
     }
 
     fn commit(&mut self, surface: &WlSurface) {
+        if matches!(&self.cursor, CursorImageStatus::Surface(s) if s == surface) {
+            self.show_cursor();
+            return;
+        }
         // a subsurface shows as part of the toplevel or popup at the root
         // of its tree
         let mut root = surface.clone();
@@ -815,8 +827,86 @@ impl State {
                 win
             }
         };
+        let new = top.size == (0, 0);
         top.size = (w, h);
+        if new {
+            self.set_up_window(id);
+        }
         Some((conn, window))
+    }
+
+    /// what a toplevel asked for before it had a window
+    fn set_up_window(&mut self, id: &Id) {
+        let top = &self.toplevels[id];
+        let (surface, Some(win), Some(conn)) = (top.surface.clone(), top.window, top.x.clone())
+        else {
+            return;
+        };
+        self.set_x_parent(&surface);
+        surface.with_pending_state(|s| {
+            if s.states.contains(xdg_toplevel::State::Maximized) {
+                conn.set_state(win, true, true);
+            }
+            if s.states.contains(xdg_toplevel::State::Fullscreen) {
+                conn.set_state(win, true, false);
+            }
+        });
+    }
+
+    fn set_x_parent(&self, surface: &ToplevelSurface) {
+        let Some((conn, win)) = self.x_window(surface) else {
+            return;
+        };
+        // the parent's window is this client's own
+        let parent = surface
+            .parent()
+            .and_then(|p| self.toplevels.get(&p.id()))
+            .and_then(|t| t.window);
+        conn.set_parent(win, parent);
+    }
+
+    fn x_window(&self, surface: &ToplevelSurface) -> Option<(Rc<XSide>, u32)> {
+        let top = self.toplevels.get(&surface.wl_surface().id())?;
+        Some((top.x.clone()?, top.window?))
+    }
+
+    /// xdg_toplevel maximize and fullscreen: tell the window manager, and
+    /// the client at once (_NET_WM_STATE corrects it if the WM differs)
+    fn ask_state(&mut self, surface: &ToplevelSurface, state: xdg_toplevel::State, on: bool) {
+        surface.with_pending_state(|s| {
+            if on {
+                s.states.set(state);
+            } else {
+                s.states.unset(state);
+            }
+        });
+        if let Some((conn, win)) = self.x_window(surface) {
+            conn.set_state(win, on, state == xdg_toplevel::State::Maximized);
+        }
+        // before the first commit, the initial configure carries it
+        let configured = with_states(surface.wl_surface(), |states| {
+            states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .is_some_and(|d| d.lock().unwrap().initial_configure_sent)
+        });
+        if configured {
+            surface.send_configure();
+        }
+    }
+
+    fn move_by_pointer(&mut self, surface: &ToplevelSurface, direction: u32) {
+        let Some((conn, win)) = self.x_window(surface) else {
+            return;
+        };
+        // only while a button is down
+        if self.button == 0 {
+            return;
+        }
+        conn.move_resize_by_pointer(win, direction, u32::from(self.button));
+        // the window manager gets the release: end the press here
+        let time = self.start.elapsed().as_millis() as u32;
+        self.pointer_button(self.button, false, time);
     }
 
     /// The reader of surface's buffers for composite: shm buffers are
@@ -1012,6 +1102,11 @@ impl State {
         if let Some(top) = self.toplevels.get_mut(id) {
             if let (Some(win), Some(conn)) = (top.window.take(), &top.x) {
                 conn.destroy_window(win);
+                // the next window is a new one
+                top.size = (0, 0);
+                if self.cursor_window == Some(win) {
+                    self.cursor_window = None;
+                }
             }
         }
     }
@@ -1061,6 +1156,13 @@ impl State {
                 let (s, (ox, oy)) = surface_under(&root, x, y);
                 (s, (ox as f64, oy as f64).into())
             });
+        let entered = focus.is_some() && self.cursor_window != Some(window);
+        if focus.is_some() {
+            self.cursor_window = Some(window);
+        }
+        if entered {
+            self.show_cursor();
+        }
         let pointer = self.pointer.clone();
         pointer.motion(
             self,
@@ -1074,7 +1176,60 @@ impl State {
         pointer.frame(self);
     }
 
+    /// the client's cursor on the window under the pointer
+    fn show_cursor(&mut self) {
+        let Some(window) = self.cursor_window else {
+            return;
+        };
+        let Some(conn) = self
+            .toplevel_for_window(window)
+            .and_then(|t| t.x.clone())
+            .or_else(|| {
+                self.popups
+                    .values()
+                    .find(|p| p.window == Some(window))
+                    .and_then(|p| p.x.clone())
+            })
+        else {
+            return;
+        };
+        match self.cursor.clone() {
+            CursorImageStatus::Hidden => conn.set_cursor(window, Some((1, 1, &[0; 4], 0, 0))),
+            CursorImageStatus::Named(_) => conn.set_cursor(window, None),
+            CursorImageStatus::Surface(surface) => {
+                let (hx, hy) = with_states(&surface, |states| {
+                    states
+                        .data_map
+                        .get::<CursorImageSurfaceData>()
+                        .map(|d| d.lock().unwrap().hotspot)
+                        .map_or((0, 0), |h| (h.x, h.y))
+                });
+                let mut read = self.buffer_reader(&surface);
+                let (picture, callbacks) = composite(&surface, &mut read, true);
+                if let Picture::Pixels((w, h, mut pixels, alpha)) = picture {
+                    // cursors are small; a huge one is not shown
+                    if w <= 512 && h <= 512 {
+                        if !alpha {
+                            pixels.iter_mut().skip(3).step_by(4).for_each(|a| *a = 0xff);
+                        }
+                        let (w, h) = (w as u16, h as u16);
+                        let hot = |v: i32, max: u16| v.clamp(0, i32::from(max) - 1) as u16;
+                        conn.set_cursor(window, Some((w, h, &pixels, hot(hx, w), hot(hy, h))));
+                    }
+                }
+                self.frame_done(callbacks);
+            }
+        }
+    }
+
     fn pointer_button(&mut self, button: u8, pressed: bool, time: u32) {
+        // (4-7 are wheel steps, not buttons that stay down)
+        if pressed && !(4..=7).contains(&button) {
+            self.button = button;
+        }
+        if !pressed && button == self.button {
+            self.button = 0;
+        }
         let pointer = self.pointer.clone();
         // X buttons 4-7 are wheel steps: up, down, left, right
         if (4..=7).contains(&button) {
@@ -1248,6 +1403,23 @@ impl State {
                     self.wl_drag_finished(conn, target, accepted)
                 }
                 x::Event::Expose(win) => self.repaint(win),
+                x::Event::State(win, maximized, fullscreen) => {
+                    if let Some(t) = self.toplevel_for_window(win) {
+                        t.surface.with_pending_state(|s| {
+                            for (state, on) in [
+                                (xdg_toplevel::State::Maximized, maximized),
+                                (xdg_toplevel::State::Fullscreen, fullscreen),
+                            ] {
+                                if on {
+                                    s.states.set(state);
+                                } else {
+                                    s.states.unset(state);
+                                }
+                            }
+                        });
+                        t.surface.send_pending_configure();
+                    }
+                }
                 x::Event::Resized(win, w, h) => {
                     if let Some(t) = self.toplevel_for_window(win) {
                         if t.size != (w, h) {
@@ -1270,6 +1442,11 @@ impl SeatHandler for State {
 
     fn seat_state(&mut self) -> &mut SeatState<State> {
         &mut self.seat_state
+    }
+
+    fn cursor_image(&mut self, _seat: &Seat<State>, image: CursorImageStatus) {
+        self.cursor = image;
+        self.show_cursor();
     }
 
     /// the client with the keyboard sees the clipboard
@@ -2214,6 +2391,74 @@ impl XdgShellHandler for State {
         }
     }
 
+    fn app_id_changed(&mut self, surface: ToplevelSurface) {
+        let app_id = with_states(surface.wl_surface(), |states| {
+            let d = states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .unwrap()
+                .lock()
+                .unwrap();
+            d.app_id.clone().unwrap_or_default()
+        });
+        if let Some((conn, win)) = self.x_window(&surface) {
+            conn.set_app_id(win, &app_id);
+        }
+    }
+
+    fn parent_changed(&mut self, surface: ToplevelSurface) {
+        self.set_x_parent(&surface);
+    }
+
+    fn maximize_request(&mut self, surface: ToplevelSurface) {
+        self.ask_state(&surface, xdg_toplevel::State::Maximized, true);
+    }
+
+    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
+        self.ask_state(&surface, xdg_toplevel::State::Maximized, false);
+    }
+
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
+        self.ask_state(&surface, xdg_toplevel::State::Fullscreen, true);
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        self.ask_state(&surface, xdg_toplevel::State::Fullscreen, false);
+    }
+
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        if let Some((conn, win)) = self.x_window(&surface) {
+            conn.minimize(win);
+        }
+    }
+
+    fn move_request(&mut self, surface: ToplevelSurface, _seat: WlSeat, _serial: Serial) {
+        self.move_by_pointer(&surface, 8);
+    }
+
+    fn resize_request(
+        &mut self,
+        surface: ToplevelSurface,
+        _seat: WlSeat,
+        _serial: Serial,
+        edges: xdg_toplevel::ResizeEdge,
+    ) {
+        use xdg_toplevel::ResizeEdge as E;
+        // _NET_WM_MOVERESIZE counts clockwise from the top left
+        let direction = match edges {
+            E::TopLeft => 0,
+            E::Top => 1,
+            E::TopRight => 2,
+            E::Right => 3,
+            E::BottomRight => 4,
+            E::Bottom => 5,
+            E::BottomLeft => 6,
+            E::Left => 7,
+            _ => return,
+        };
+        self.move_by_pointer(&surface, direction);
+    }
+
     fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
         let geometry = self.place_popup(&surface, positioner);
         surface.with_pending_state(|s| s.geometry = geometry);
@@ -2466,6 +2711,9 @@ fn main() {
         primary_selection: PrimarySelectionState::new::<State>(&dh),
         keyboard,
         pointer,
+        cursor: CursorImageStatus::default_named(),
+        cursor_window: None,
+        button: 0,
         compositor: CompositorState::new::<State>(&dh),
         shm: ShmState::new::<State>(&dh, vec![]),
         xdg: XdgShellState::new::<State>(&dh),

@@ -48,6 +48,11 @@ grants decide whether they reach the session's clipboard.
   `WM_NAME` (Latin-1), and the app id as `WM_CLASS`
 - the window manager resizing (a configure with the new size) and closing
   (`WM_DELETE_WINDOW` becomes `xdg_toplevel.close`)
+- what the application asks of the window manager: maximize, fullscreen
+  and minimize (`_NET_WM_STATE`, `WM_CHANGE_STATE`), moving and resizing
+  by its own title bar and edges (`_NET_WM_MOVERESIZE`), dialogs above
+  their parent (`WM_TRANSIENT_FOR`), and later app id changes
+- the application's own cursors, including a hidden one
 - frame callbacks
 - input: the keyboard (with the X server's layout, from
   `_XKB_RULES_NAMES`) follows the X focus; pointer motion, enter and

@@ -9,9 +9,9 @@ use std::os::fd::{AsFd, OwnedFd};
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xfixes::{ConnectionExt as _, SelectionEventMask};
 use x11rb::protocol::xproto::{
-    AtomEnum, ChangeWindowAttributesAux, ColormapAlloc, ConfigureWindowAux, ConnectionExt,
-    CreateGCAux, CreateWindowAux, EventMask, GrabMode, GrabStatus, ImageFormat, NotifyDetail,
-    NotifyMode, PropMode, Property, VisualClass, WindowClass,
+    AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ColormapAlloc, ConfigureWindowAux,
+    ConnectionExt, CreateGCAux, CreateWindowAux, EventMask, GrabMode, GrabStatus, ImageFormat,
+    NotifyDetail, NotifyMode, PropMode, Property, VisualClass, WindowClass,
 };
 use x11rb::protocol::xproto::{SelectionNotifyEvent, SELECTION_NOTIFY_EVENT};
 use x11rb::protocol::Event as XEvent;
@@ -66,6 +66,8 @@ pub enum Event {
     /// an X window a Wayland client dropped on is done with the drop:
     /// whether it took it (XdndFinished to our source window)
     DndTargetFinished(u32, bool),
+    /// the window manager changed _NET_WM_STATE: maximized, fullscreen
+    State(u32, bool, bool),
     /// the X server is done with a presented pixmap (PresentIdleNotify)
     PresentIdle(u32),
 }
@@ -848,6 +850,8 @@ impl XSide {
             | EventMask::ENTER_WINDOW
             | EventMask::LEAVE_WINDOW
             | EventMask::EXPOSURE
+            // _NET_WM_STATE
+            | EventMask::PROPERTY_CHANGE
     }
 
     /// an override-redirect window at x, y on the root (a popup: the
@@ -1187,6 +1191,172 @@ impl XSide {
             .collect()
     }
 
+    /// WM_CLASS: instance and class, both the app id
+    pub fn set_app_id(&self, win: u32, app_id: &str) {
+        if app_id.is_empty() {
+            return;
+        }
+        let class = format!("{app_id}\0{app_id}\0");
+        let _ = self.conn.change_property8(
+            PropMode::REPLACE,
+            win,
+            AtomEnum::WM_CLASS,
+            AtomEnum::STRING,
+            class.as_bytes(),
+        );
+    }
+
+    /// WM_TRANSIENT_FOR: a dialog stays above its parent
+    pub fn set_parent(&self, win: u32, parent: Option<u32>) {
+        let _ = match parent {
+            Some(parent) => self.conn.change_property32(
+                PropMode::REPLACE,
+                win,
+                AtomEnum::WM_TRANSIENT_FOR,
+                AtomEnum::WINDOW,
+                &[parent],
+            ),
+            None => self
+                .conn
+                .delete_property(win, AtomEnum::WM_TRANSIENT_FOR.into()),
+        };
+    }
+
+    /// a message to the window manager about win
+    fn tell_wm(&self, win: u32, type_: &str, data: [u32; 5]) {
+        let event = ClientMessageEvent::new(32, win, self.atom(type_), data);
+        let _ = self.conn.send_event(
+            false,
+            self.root,
+            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+            event,
+        );
+    }
+
+    /// ask the window manager to maximize or fullscreen win, or to stop
+    pub fn set_state(&self, win: u32, add: bool, maximize: bool) {
+        let (a, b) = if maximize {
+            (
+                self.atom("_NET_WM_STATE_MAXIMIZED_VERT"),
+                self.atom("_NET_WM_STATE_MAXIMIZED_HORZ"),
+            )
+        } else {
+            (self.atom("_NET_WM_STATE_FULLSCREEN"), 0)
+        };
+        // source indication 1: a normal application
+        self.tell_wm(win, "_NET_WM_STATE", [u32::from(add), a, b, 1, 0]);
+    }
+
+    pub fn minimize(&self, win: u32) {
+        // ICCCM 4.1.4: IconicState
+        self.tell_wm(win, "WM_CHANGE_STATE", [3, 0, 0, 0, 0]);
+    }
+
+    /// let the window manager move or resize win with the pointer, whose
+    /// button is down (_NET_WM_MOVERESIZE; direction 8 moves)
+    pub fn move_resize_by_pointer(&self, win: u32, direction: u32, button: u32) {
+        let Some(p) = self
+            .conn
+            .query_pointer(self.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+        else {
+            return;
+        };
+        // the button press grabbed the pointer for us; the WM needs it
+        let _ = self.conn.ungrab_pointer(x11rb::CURRENT_TIME);
+        let at = |v: i16| i32::from(v) as u32;
+        self.tell_wm(
+            win,
+            "_NET_WM_MOVERESIZE",
+            [at(p.root_x), at(p.root_y), direction, button, 1],
+        );
+    }
+
+    /// (maximized, fullscreen), from win's _NET_WM_STATE
+    fn wm_state(&self, win: u32) -> Option<(bool, bool)> {
+        let reply = self
+            .conn
+            .get_property(
+                false,
+                win,
+                self.atom("_NET_WM_STATE"),
+                AtomEnum::ATOM,
+                0,
+                64,
+            )
+            .ok()?
+            .reply()
+            .ok()?;
+        let atoms: Vec<u32> = reply.value32().map(Iterator::collect).unwrap_or_default();
+        let has = |name: &str| atoms.contains(&self.atom(name));
+        Some((
+            has("_NET_WM_STATE_MAXIMIZED_VERT") && has("_NET_WM_STATE_MAXIMIZED_HORZ"),
+            has("_NET_WM_STATE_FULLSCREEN"),
+        ))
+    }
+
+    /// the cursor over win: a premultiplied BGRA picture and its hotspot,
+    /// or None for the one the window would inherit
+    pub fn set_cursor(&self, win: u32, image: Option<(u16, u16, &[u8], u16, u16)>) {
+        let cursor = image.and_then(|image| self.make_cursor(image));
+        let _ = self.conn.change_window_attributes(
+            win,
+            &ChangeWindowAttributesAux::new().cursor(cursor.unwrap_or(x11rb::NONE)),
+        );
+        // the window keeps it
+        if let Some(cursor) = cursor {
+            let _ = self.conn.free_cursor(cursor);
+        }
+    }
+
+    fn make_cursor(&self, (w, h, pixels, hx, hy): (u16, u16, &[u8], u16, u16)) -> Option<u32> {
+        use x11rb::protocol::render::{ConnectionExt as _, CreatePictureAux, PictType};
+        let (_, _, gc32) = self.argb?;
+        let format = self
+            .conn
+            .render_query_pict_formats()
+            .ok()?
+            .reply()
+            .ok()?
+            .formats
+            .iter()
+            .find(|f| {
+                f.type_ == PictType::DIRECT
+                    && f.depth == 32
+                    && f.direct.alpha_shift == 24
+                    && f.direct.red_shift == 16
+            })?
+            .id;
+        let pixmap = self.conn.generate_id().ok()?;
+        let picture = self.conn.generate_id().ok()?;
+        let cursor = self.conn.generate_id().ok()?;
+        self.conn.create_pixmap(32, pixmap, self.root, w, h).ok()?;
+        self.conn
+            .put_image(
+                ImageFormat::Z_PIXMAP,
+                pixmap,
+                gc32,
+                w,
+                h,
+                0,
+                0,
+                0,
+                32,
+                pixels,
+            )
+            .ok()?;
+        self.conn
+            .render_create_picture(picture, pixmap, format, &CreatePictureAux::new())
+            .ok()?;
+        self.conn
+            .render_create_cursor(cursor, picture, hx, hy)
+            .ok()?;
+        let _ = self.conn.render_free_picture(picture);
+        let _ = self.conn.free_pixmap(pixmap);
+        Some(cursor)
+    }
+
     pub fn set_title(&self, win: u32, title: &str) {
         let _ = self.conn.change_property8(
             PropMode::REPLACE,
@@ -1387,6 +1557,11 @@ impl XSide {
                         && m.data.as_data32()[0] == self.wm_delete_window =>
                 {
                     out.push(Event::Close(m.window))
+                }
+                XEvent::PropertyNotify(p) if p.atom == self.atom("_NET_WM_STATE") => {
+                    if let Some((max, full)) = self.wm_state(p.window) {
+                        out.push(Event::State(p.window, max, full));
+                    }
                 }
                 XEvent::PresentIdleNotify(e) => out.push(Event::PresentIdle(e.pixmap)),
                 // the last of a series of exposures: repaint once
