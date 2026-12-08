@@ -3234,7 +3234,7 @@ static int
 XkbComputeGetIndicatorMapReplySize(XkbIndicatorPtr indicators,
                                    xkbGetIndicatorMapReply * rep)
 {
-    register int i, bit;
+    register unsigned i, bit;
     int nIndicators;
 
     rep->realIndicators = indicators->phys_indicators;
@@ -3320,7 +3320,7 @@ _XkbSetIndicatorMap(ClientPtr client, DeviceIntPtr dev,
     XkbSrvInfoPtr xkbi;
     XkbSrvLedInfoPtr sli;
     XkbEventCauseRec cause = { 0 };
-    int i, bit;
+    unsigned i, bit;
 
     xkbi = dev->key->xkbInfo;
 
@@ -3362,7 +3362,7 @@ ProcXkbSetIndicatorMap(ClientPtr client)
     X_REQUEST_FIELD_CARD16(deviceSpec);
     X_REQUEST_FIELD_CARD32(which);
 
-    int i, bit;
+    unsigned i, bit;
     int nIndicators;
     DeviceIntPtr dev;
     xkbIndicatorMapWireDesc *from;
@@ -3990,7 +3990,7 @@ _XkbCheckMaskedAtoms(CARD32 *wire, int nAtoms, CARD32 present, int swapped,
 static Atom *
 _XkbCopyMaskedAtoms(Atom *wire, Atom *dest, int nAtoms, CARD32 present)
 {
-    register int i, bit;
+    register unsigned i, bit;
 
     for (i = 0, bit = 1; (i < nAtoms) && (present); i++, bit <<= 1) {
         if ((present & bit) == 0)

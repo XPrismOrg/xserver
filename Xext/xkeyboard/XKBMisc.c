@@ -798,7 +798,7 @@ XkbApplyVirtualModChanges(XkbDescPtr xkb, unsigned changed,
                 if (newMask != map->mods.mask) {
                     map->mods.mask = newMask;
                     if (changes) {
-                        changes->indicators.map_changes |= (1 << i);
+                        changes->indicators.map_changes |= (1u << i);
                         checkState = TRUE;
                     }
                 }

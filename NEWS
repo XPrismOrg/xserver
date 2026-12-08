@@ -6,6 +6,7 @@ security: wx11 let Wayland clients paste from each other past the namespaces' cl
 Xinerama: byte-swapped clients acted on the first screen only
 Xnamespace: confined clients get BadAtom for a selection that is no atom
 render: misaligned read when adding glyphs
+xkb: signed shift overflow with the 32nd indicator
 GLX, XKB: X.Org fixes for context creation failures and an event
 XLibre: merged up to 2026-12-07
 tests: CI also runs under AddressSanitizer and UndefinedBehaviorSanitizer
