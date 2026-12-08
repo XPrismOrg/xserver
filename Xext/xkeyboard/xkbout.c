@@ -138,7 +138,7 @@ XkbWriteXKBKeycodes(FILE * file,
         for (i = 0; i < XkbNumIndicators; i++) {
             const char *type;
 
-            if (xkb->indicators->phys_indicators & (1 << i))
+            if (xkb->indicators->phys_indicators & (1u << i))
                 type = "    ";
             else
                 type = "    virtual ";
