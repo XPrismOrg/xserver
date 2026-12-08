@@ -20,8 +20,6 @@ Commit hashes refer to this repository.
 - [From XLibre](#from-xlibre)
 - [XPrism](#xprism)
   - [Security](#security)
-  - [Built-in compositor](#built-in-compositor)
-  - [Colour management and HDR](#colour-management-and-hdr)
   - [Display](#display)
   - [Wayland applications (WX11)](#wayland-applications-wx11)
   - [Xvfb, glamor and Present](#xvfb-glamor-and-present)
@@ -101,7 +99,7 @@ permissions, each checked where the protocol performs the action:
 | `clipboard.read` | Pasting from the session's selections |
 | `clipboard.write` | Owning the session's selections |
 | `display.configure` | RandR changes |
-| `compositor.legacy` | Taking over from the built-in compositor |
+| `compositor.legacy` | Running a compositing manager |
 
 - Granted per namespace, limited per launcher socket, changeable at run
   time (ba07c6f5a, 53c76dc99).
@@ -134,63 +132,12 @@ permissions, each checked where the protocol performs the action:
 New namespace configuration keywords: `grant`, `allow-extension`,
 `classify` and `inject-into`.
 
-### Built-in compositor
-
-[doc/compositor.md](doc/compositor.md). The server composites windows
-itself; no external compositor is needed (c15bf93a2, enabled by default
-in e1d76c20c).
-
-- ARGB windows and `_NET_WM_WINDOW_OPACITY` work out of the box.
-- The window manager sets per-window opacity, transforms, rounded
-  corners, drop shadows and background blur through XPRISM-SCENE
-  (89333af57, f293ab694, 61ac59c61); input follows transforms
-  (b7c4ba93e).
-- Only the changed area is repainted; a restack repaints only the
-  overlaps it changes (59d2cd2e4).
-- Each output is composed at most once per refresh, each at its own rate
-  (816254bfa).
-- Fullscreen windows are shown directly, without composition, and can be
-  page-flipped by Present (9a9302b65).
-- Pending changes are composed before any client reads the screen, so
-  `GetImage` and the core protocol give the same results as without a
-  compositor; the X Test Suite passes with the compositor on and off
-  (cc5082682, cc3fe8e5b).
-- External compositors (picom, KWin, Mutter) still work: the built-in
-  one hands the screen over and takes it back when they exit.
-- Works with Xinerama, each screen composing its own part (5b485f53b).
-- `-compositor off` turns it off.
-
-### Colour management and HDR
-
-[doc/color.md](doc/color.md).
-
-- Applications describe their windows' colour space with XPRISM-COLOR
-  (5832e34dd): sRGB, Display P3, BT.2020 or custom primaries; sRGB,
-  gamma 2.2, linear, PQ or HLG transfer functions; HDR luminance.
-- The compositor converts each window for its output, on the GPU with
-  glamor (d5fc6c5fd), with gamut and tone mapping.
-- Outputs can be sRGB, wide-gamut SDR or HDR (PQ, HLG), one colour space
-  per CRTC (98adee191, 8dc9abcd5, b2e75d521). Applications are told when
-  an output's space changes (87b9bc20b).
-- With glamor, composition happens in linear light in half float
-  (d0992bec7).
-- The software cursor, hardware cursors and redrawn root tiles are
-  converted too (6e1d58bb8, e32150f5d).
-
 ### Display
 
 - **Atomic modesetting** in the modesetting driver fixed for turning
   CRTCs and outputs off (0cecf64e4). It was the default from 26.11.01
   (c0f51ac7a) and is off by default again, as upstream, after it made
-  video blink on AMD hardware (see doc/troubleshooting.md); Option "HDR"
-  turns it on.
-- **HDR monitors** detected from their EDID and driven in BT.2020 with
-  PQ or HLG (c01208d14), and **wide-gamut SDR monitors** shown in their
-  own primaries (d9897eeec). Both are off by default.
-- **Extended dynamic range (EDR)** on laptop panels: while a window
-  shows HDR or extended sRGB content, the backlight is raised and SDR
-  content dimmed by as much, so highlights are brighter and SDR white is
-  unchanged (`Option "EDR"`, off by default).
+  video blink on AMD hardware (see doc/troubleshooting.md).
 - **Variable refresh rate** reaches the driver again: an XLibre bug
   dropped `_VARIABLE_REFRESH` whenever Xinerama was compiled in but not
   used (32947b997).
@@ -243,9 +190,6 @@ manager (b94a78f6d and following):
 
 - Xvfb gives each screen its own CRTCs, sized to the screen (9e8392773),
   and places Xinerama screens side by side (`-origin`, 46a8876e2).
-- Xvfb takes an output colour space per screen or per CRTC
-  (`-colorspace`, `-crtccolorspace`), and simulates an EDR backlight
-  (`-edr`).
 - Explicit sync (`PresentPixmapSynced`) with Xvfb and glamor on a render
   node (98cbdf3ca).
 - glamor runs Render's convolution filter on the GPU (852f03dc2).
@@ -270,50 +214,18 @@ for clients in a `superpower` namespace:
 | `AddListener`, `RemoveListener`, `GetClientInfo`, `SetNamespaceGrants` | 1.1 |
 | `SetPermissionAgent`, `AnswerPermission`, `SetNamespaceInjectScope`, event `PermissionRequest` | 1.2 |
 
-**XPRISM-SCENE 0.4** ([doc/xprism-scene-protocol.md](doc/xprism-scene-protocol.md)),
-for the window manager:
-
-| Request | Since |
-|---|---|
-| `QueryVersion`, `SetNodeAttributes`, `GetNodeAttributes`, `ClearNodeAttributes` (opacity, transform) | 0.1 |
-| `SetNodeDecoration`, `GetNodeDecoration` (rounded corners, shadow) | 0.2 |
-| Background blur as a decoration | 0.3 |
-| Input follows transforms | 0.4 |
-
-**XPRISM-COLOR 0.3** ([doc/xprism-color-protocol.md](doc/xprism-color-protocol.md)),
-for applications:
-
-| Request | Since |
-|---|---|
-| `QueryVersion`, `SetWindowColorSpace`, `GetWindowColorSpace`, `ClearWindowColorSpace` | 0.1 |
-| `GetOutputColorSpace` | 0.2 |
-| `SelectOutputInput`, event `OutputColorSpaceNotify` | 0.3 |
-
 ### New command-line options
 
 | Option | Server | Meaning |
 |---|---|---|
 | `-capmode off\|audit\|enforce` | all | Capability checks: none, log only, or enforce (the default) |
-| `-compositor on\|off` | all | The built-in compositor |
 | `-origin X,Y` | Xvfb | Position of the last `-screen` in the Xinerama layout |
-| `-colorspace P[,T[,N]]` | Xvfb | Colour space of the last `-screen`'s output |
-| `-crtccolorspace C:P[,T[,N]]` | Xvfb | Colour space of one CRTC |
 
-### New driver options
-
-modesetting driver, with matching output properties to change them at
-run time:
-
-| Option | Output property | Meaning |
-|---|---|---|
-| `HDR` | `HDR` | Drive monitors whose EDID offers HDR in BT.2020 with PQ or HLG |
-| `WideGamut` | `WIDE_GAMUT` | Show wide-gamut SDR monitors in their own primaries |
 
 ### New build options
 
 | Option | Default | Meaning |
 |---|---|---|
-| `compositor_default` | `true` | Run the built-in compositor unless `-compositor off` is given |
 | `xns_listen` | `auto` | Build `xns-listen` and `xprism-permission-agent` |
 
 ### Environment variables
@@ -323,8 +235,6 @@ For debugging and measurement; none is needed in normal use.
 | Variable | Effect |
 |---|---|
 | `XPRISM_NO_FRAME_PACING` | Compose as often as clients draw |
-| `XPRISM_NO_GPU_COLOR` | Do colour conversion on the CPU even with glamor |
-| `XPRISM_NO_LINEAR_COMPOSITION` | Compose in the output's encoding instead of linear light |
 
 ### New tools
 

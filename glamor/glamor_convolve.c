@@ -5,9 +5,8 @@
  *
  * Without this, any Composite whose source uses the convolution filter
  * falls back to software: the pixmaps are read back from the GPU,
- * convolved on the CPU and uploaded again. The compositor's background
- * blur is made of such passes, so on real hardware it stalled the GPU on
- * every repaint.
+ * convolved on the CPU and uploaded again. A compositing manager's
+ * background blur is made of such passes.
  *
  * Each destination pixel is computed as pixman does: the taps start at
  * floor(center - ((w - 1) / 2, (h - 1) / 2)), weighted by the kernel in

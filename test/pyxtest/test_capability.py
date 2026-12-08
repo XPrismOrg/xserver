@@ -686,7 +686,7 @@ class TestExtensions:
     REVIEWED = {"BIG-REQUESTS", "Composite", "DAMAGE", "DOUBLE-BUFFER", "DRI2", "DRI3", "GLX",
                 "Generic Event Extension", "MIT-SHM", "Present", "RANDR", "RENDER", "SYNC",
                 "X-Resource", "XC-MISC", "XFIXES", "XINERAMA", "XInputExtension",
-                "XKEYBOARD", "XPRISM-COLOR", "XPRISM-SCENE"}
+                "XKEYBOARD"}
 
     @pytest.fixture
     def xserver_args(self, tmp_path):
@@ -706,10 +706,8 @@ class TestExtensions:
     def test_confined(self, xserver):
         seen = _extensions(_connect(xserver, GRANTED_COOKIE))
         assert seen <= self.REVIEWED, seen - self.REVIEWED
-        # XPRISM-COLOR comes with the built-in compositor (-compositor off
-        # leaves it out)
         offered = _extensions(_connect(xserver, ROOT_COOKIE))
-        assert {"Composite", "RANDR", "RENDER"} | ({"XPRISM-COLOR"} & offered) <= seen
+        assert {"Composite", "RANDR", "RENDER"} <= seen
         assert "Composite" in offered
 
     def test_allow_extension_does_not_reopen_the_blacklist(self, xserver):

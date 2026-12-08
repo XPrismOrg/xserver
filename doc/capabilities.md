@@ -149,7 +149,7 @@ session is confined can run in a namespace of its own marked
 | `clipboard.read` | `ConvertSelection` on the session's `PRIMARY`, `SECONDARY` and `CLIPBOARD` | See below. |
 | `clipboard.write` | `SetSelectionOwner` on the same selections | See below. |
 | `display.configure` | RandR requests that change the configuration: `SetScreenSize`, `SetCrtcConfig`, gamma, transforms, panning, primary output, modes, output and provider properties, monitors, leases | Checked when the request is dispatched. RandR also looks up the objects it modifies with write access, so other XACE policies such as SELinux see the change as a write. |
-| `compositor.legacy` | Manual Composite redirection of a root window's children, which is how an external compositor (picom, KWin, Mutter) takes over from the [built-in compositor](compositor.md) | Also grants `capture.screen` and `capture.window`, because a compositor sees every window. At present only unconfined clients are able to redirect a root window, so this check matters only once a session runs its compositor confined. |
+| `compositor.legacy` | Manual Composite redirection of a root window's children, which is a compositing manager (picom, KWin, xfwm4) works | Also grants `capture.screen` and `capture.window`, because a compositor sees every window. At present only unconfined clients are able to redirect a root window, so this check matters only once a session runs its compositor confined. |
 
 "Another client's" resource is one whose XID belongs to a different
 client or to the server. A client never needs a capability to access its
@@ -267,8 +267,6 @@ the first group of the table.
 | DPMS | Visible; `SetTimeouts`, `Enable`, `Disable`, `ForceLevel` need `display.configure` | Turning the monitors off, or blanking off |
 | XFree86-VidModeExtension | Visible; mode, viewport and gamma changes need `display.configure` | |
 | XINERAMA, X-Resource, XC-MISC, BIG-REQUESTS, Generic Event | Visible | Reads only, or per-client |
-| XPRISM-COLOR | Visible | Describing windows goes by window access |
-| XPRISM-SCENE | Visible | Usable by the window manager only |
 | NV-GLX | Visible | NVIDIA's OpenGL. NV-CONTROL, which changes GPU settings, is not allowed by default. |
 | XFree86-DGA, XFree86-DRI, XVideo-MotionCompensation, SELinux | Hidden (not reviewed) | Direct framebuffer access; obsolete; tied to XVideo; label changes |
 

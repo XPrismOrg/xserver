@@ -255,9 +255,6 @@ typedef struct glamor_screen_private {
      */
     struct glamor_format formats[33];
     struct glamor_format cbcr_format;
-    /* XPrism: RGBA16F for composition in linear light; depth 0 if the GL
-       cannot render to it */
-    struct glamor_format float_format;
 
     /* glamor point shader */
     glamor_program point_prog;
@@ -282,7 +279,6 @@ typedef struct glamor_screen_private {
 
     /* Render convolution filter, for sources with and without alpha */
     glamor_program      convolve_prog[2];
-    glamor_program      color_prog[2];     /* [opaque] */
 
     /* glamor line shader */
     glamor_program_fill poly_line_program;
@@ -444,7 +440,6 @@ typedef struct glamor_pixmap_private {
     glamor_pixmap_fbo **fbo_array;
 
     Bool is_cbcr;
-    Bool is_float;              /* float_format */
 } glamor_pixmap_private;
 
 extern DevPrivateKeyRec glamor_pixmap_private_key;
@@ -1028,10 +1023,6 @@ void glamor_egl_screen_init(ScreenPtr screen,
 Bool glamor_change_window_attributes(WindowPtr pWin, unsigned long mask);
 
 void glamor_copy_window(WindowPtr window, xPoint old_origin, RegionPtr src_region);
-
-/* glamor_color.c */
-void glamor_color_init(ScreenPtr screen);
-void glamor_color_fini(ScreenPtr screen);
 
 /* glamor_convolve.c */
 Bool glamor_composite_convolution(CARD8 op, PicturePtr source, PicturePtr mask,

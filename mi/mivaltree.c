@@ -163,13 +163,10 @@ miShapedWindowIn(RegionPtr universe, RegionPtr bounding,
 
 /*
  * Manual redirected windows are treated as transparent; they do not obscure
- * siblings or parent windows. XPrism: except for the built-in compositor's
- * redirection, which clients must not notice: drawing on the root window
- * with ClipByChildren must still leave its children alone.
+ * siblings or parent windows
  */
 
-#define TreatAsTransparent(w)	((w)->redirectDraw == RedirectDrawManual && \
-				 !compSceneOwnsRedirection(w))
+#define TreatAsTransparent(w)	((w)->redirectDraw == RedirectDrawManual)
 
 #define HasParentRelativeBorder(w) (!(w)->borderIsPixel && \
 				    HasBorder((w)) && \

@@ -94,58 +94,6 @@ when an suitable application is flipping via the Present extension.
 The default is
 .B off.
 .TP
-.BI "Option \*qHDR\*q \*q" boolean \*q
-Drives outputs in HDR where the monitor's EDID says it can (BT.2020 RGB
-with the PQ or HLG transfer function) and the connector has the
-\fBColorspace\fP and \fBHDR_OUTPUT_METADATA\fP properties: the
-connector then sends BT.2020 RGB with the monitor's HDR metadata, at 10
-bits per channel or more, and the built-in compositor shows that output
-in HDR, SDR content with its white at 203 cd/m\(S2. Each such output
-has an \fBHDR\fP property (0 or 1) to change it at run time, for
-example with \fBxrandr \-\-output DP\-1 \-\-set HDR 1\fP. Needs
-atomic modesetting, which this option turns on unless \fBAtomic\fP is set
-to off (the run-time property then fails); use depth 30.
-.br
-The default is
-.B off.
-.TP
-.BI "Option \*qWideGamut\*q \*q" boolean \*q
-Shows outputs whose monitor has a wider gamut than sRGB (from its EDID's
-primaries, unless the EDID says the monitor shows sRGB by default) in
-that gamut: the built-in compositor converts sRGB content for the
-monitor's primaries with gamma 2.2, so that it is not oversaturated, and
-wide-gamut content shows its colours. Each output has a
-\fBWIDE_GAMUT\fP property (0 or 1) to change it at run time; turning it
-on fails where the EDID gives no wide gamut. HDR, where on, takes
-precedence.
-.br
-The default is
-.B off.
-.TP
-.BI "Option \*qEDR\*q \*q" boolean \*q
-Extended dynamic range on built-in panels (eDP, LVDS, DSI) with a
-backlight in \fI/sys/class/backlight\fP: while a window shows content
-brighter than SDR white (HDR, or extended sRGB), the backlight is turned
-up from the user's brightness and the built-in compositor turns
-everything else down by as much, so that SDR content looks the same and
-the brighter content is brighter. The headroom is the backlight's
-maximum over the user's brightness, so there is none at full
-brightness. The brightness is written to sysfs, or through
-systemd-logind when the server does not run as root; changes the user
-makes are noticed within a second. Each such output has an \fBEDR\fP
-property (0 or 1) to change it at run time. HDR, where on, takes
-precedence.
-.br
-The default is
-.B off.
-.TP
-.BI "Option \*qEDRMaxHeadroom\*q \*q" real \*q
-The most EDR may raise the backlight, as a factor of the user's
-brightness.
-.br
-The default is
-.B 4.
-.TP
 .BI "Option \*qAsyncFlipSecondaries\*q \*q" boolean \*q
 Use async flips for secondary video outputs on multi-display setups. If a screen
 has multiple displays attached and DRI3 page flipping is used, then only one of

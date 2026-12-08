@@ -73,7 +73,7 @@ grants decide whether they reach the session's clipboard.
   pixels and millimetres; every window is said to be on it. Some clients,
   such as foot, do not start without an output
 - transparency: an `argb8888` buffer gets a 32-bit ARGB window, which a
-  compositing manager (or XPrism's compositor) blends
+  compositing manager blends
 - subsurfaces (video, embedded views, decorations): drawn into their
   toplevel's or popup's window at their places, in their stacking order,
   synchronized ones with their parent's commit and desynchronized ones on
