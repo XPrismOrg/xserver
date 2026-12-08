@@ -1,6 +1,8 @@
 ### xprism-xserver (next release)
 
 removed: the built-in compositor, with XPRISM-SCENE, XPRISM-COLOR, colour management, HDR, wide gamut and EDR. Use a compositing manager (picom, or your desktop's own). -compositor is ignored
+Xinerama: byte-swapped clients acted on the first screen only
+XLibre: merged up to 2026-12-07; X.Org fixes for GLX context creation failures and an XKB event
 
 ### xprism-xserver 26.11.02
 
