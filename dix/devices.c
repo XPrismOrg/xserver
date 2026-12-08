@@ -1790,8 +1790,8 @@ ProcGetModifierMapping(ClientPtr client)
 int
 ProcChangeKeyboardMapping(ClientPtr client)
 {
-    REQUEST(xChangeKeyboardMappingReq);
-    REQUEST_AT_LEAST_SIZE(xChangeKeyboardMappingReq);
+    X_REQUEST_HEAD_AT_LEAST(xChangeKeyboardMappingReq);
+    X_REQUEST_REST_CARD32();
 
     unsigned len = client->req_len - bytes_to_int32(sizeof(xChangeKeyboardMappingReq));
     if (len != (stuff->keyCodes * stuff->keySymsPerKeyCode))
@@ -2255,8 +2255,10 @@ ProcBell(ClientPtr client)
 int
 ProcChangePointerControl(ClientPtr client)
 {
-    REQUEST(xChangePointerControlReq);
-    REQUEST_SIZE_MATCH(xChangePointerControlReq);
+    X_REQUEST_HEAD_STRUCT(xChangePointerControlReq);
+    X_REQUEST_FIELD_CARD16(accelNum);
+    X_REQUEST_FIELD_CARD16(accelDenum);
+    X_REQUEST_FIELD_CARD16(threshold);
 
     DeviceIntPtr mouse = PickPointer(client);
 
@@ -2374,8 +2376,10 @@ MaybeStopHint(DeviceIntPtr dev, ClientPtr client)
 int
 ProcGetMotionEvents(ClientPtr client)
 {
-    REQUEST(xGetMotionEventsReq);
-    REQUEST_SIZE_MATCH(xGetMotionEventsReq);
+    X_REQUEST_HEAD_STRUCT(xGetMotionEventsReq);
+    X_REQUEST_FIELD_CARD32(window);
+    X_REQUEST_FIELD_CARD32(start);
+    X_REQUEST_FIELD_CARD32(stop);
 
     WindowPtr pWin;
     int rc = dixLookupWindow(&pWin, stuff->window, client, DixGetAttrAccess);
