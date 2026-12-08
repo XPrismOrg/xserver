@@ -1394,3 +1394,89 @@ class TestDmabuf:
                              linear=False)
         c.wait_for("dmabuf failed")
         assert _pixel(RawX11Connection(xserver.display_num), win, 5, 5) == 0x00ffff
+
+
+X_CHANGE_WINDOW_ATTRIBUTES = 2
+X_GET_CURSOR_IMAGE = 4          # XFIXES
+CW_EVENT_MASK = 1 << 11
+SUBSTRUCTURE_REDIRECT, SUBSTRUCTURE_NOTIFY = 1 << 20, 1 << 19
+
+
+def _as_window_manager(conn):
+    """receive what applications ask a window manager for"""
+    conn.send_request(struct.pack("<BxHIII", X_CHANGE_WINDOW_ATTRIBUTES, 4, conn.root_window,
+                                  CW_EVENT_MASK, SUBSTRUCTURE_NOTIFY))
+    _reply(conn, conn.send_request(struct.pack("<BxH", X_GET_INPUT_FOCUS, 1)))
+
+
+def _wm_message(conn, type_, timeout=10.0):
+    """the window and data of the next ClientMessage of type_"""
+    want = conn.intern_atom(type_)
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        r = conn.recv_response(timeout=end - time.monotonic())
+        if r is None:
+            break
+        if r.response_type & 0x7F == CLIENT_MESSAGE:
+            win, atom = struct.unpack_from("<II", r.data, 4)
+            if atom == want:
+                return win, struct.unpack_from("<5I", r.data, 12)
+    raise AssertionError(f"no {type_} message")
+
+
+@pytest.mark.parametrize("option, atoms", [
+    ("--maximize", ["_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ"]),
+    ("--fullscreen", ["_NET_WM_STATE_FULLSCREEN"]),
+])
+def test_maximize_and_fullscreen_reach_the_window_manager(xserver, client, option, atoms):
+    conn = RawX11Connection(xserver.display_num)
+    _as_window_manager(conn)
+    want = [conn.intern_atom(a) for a in atoms]
+    c = client("--title", "big", option)
+    win, data = _wm_message(conn, "_NET_WM_STATE")
+    assert data[0] == 1 and list(data[1:1 + len(want)]) == want
+    c.wait_for(option[2:] + "d" if option == "--maximize" else option[2:])
+    assert win == _window_named(conn, "big")
+
+
+def test_minimize_reaches_the_window_manager(xserver, client):
+    conn = RawX11Connection(xserver.display_num)
+    _as_window_manager(conn)
+    client("--title", "small", "--minimize")
+    win, data = _wm_message(conn, "WM_CHANGE_STATE")
+    assert data[0] == 3 and win == _window_named(conn, "small")
+
+
+def test_a_window_is_moved_by_its_own_titlebar(xserver, client):
+    c, win = _shown(xserver, client, "drag me", "--move")
+    conn = RawX11Connection(xserver.display_num)
+    _as_window_manager(conn)
+    inp = Input(xserver)
+    inp.fake(MOTION_NOTIFY, x=10, y=10)
+    c.wait_for("pointer enter 10 10")
+    inp.fake(BUTTON_PRESS, 1)
+    got, data = _wm_message(conn, "_NET_WM_MOVERESIZE")
+    assert got == win and data[:4] == (10, 10, 8, 1)
+    # the window manager takes the release, so the client sees its end now
+    c.wait_for("button 0x110 released")
+    inp.fake(BUTTON_RELEASE, 1)
+
+
+def test_client_cursor_is_shown(xserver, client):
+    c, _win = _shown(xserver, client, "pointed at", "--cursor", "00ff00")
+    inp = Input(xserver)
+    inp.fake(MOTION_NOTIFY, x=10, y=10)
+    c.wait_for("cursor set")
+    conn = RawX11Connection(xserver.display_num)
+    ext = conn.query_extension("XFIXES")
+    _reply(conn, conn.send_request(struct.pack("<BBHII", ext.opcode, 0, 3, 5, 0)))
+    end = time.monotonic() + 5
+    while True:
+        r = _reply(conn, conn.send_request(struct.pack("<BBH", ext.opcode,
+                                                       X_GET_CURSOR_IMAGE, 1)))
+        size = struct.unpack_from("<HHHH", r.data, 12)     # w, h, hot x, hot y
+        if size == (8, 8, 2, 3) or time.monotonic() > end:
+            break
+        time.sleep(0.05)
+    assert size == (8, 8, 2, 3)
+    assert struct.unpack_from("<I", r.data, 32)[0] & 0xFFFFFF == 0x00ff00
