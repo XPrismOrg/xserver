@@ -379,8 +379,8 @@ xorg_list_append_ndup(struct xorg_list *entry, struct xorg_list *head)
  */
 #define xorg_list_for_each_entry_safe(pos, tmp, head, member)		\
     for ((pos) = NULL,                                                    \
-         (pos) = __container_of((head)->next, (pos), member),		\
-	 (tmp) = __container_of((head)->next ? (pos)->member.next : NULL, (pos), member); \
+         (pos) = __container_of((head)->next ? (head)->next : (head), (pos), member), \
+	 (tmp) = __container_of((head)->next ? (pos)->member.next : (head), (pos), member); \
 	 (((head)->next != NULL) && (&(pos)->member != (head)));		\
 	 (pos) = (tmp), (tmp) = __container_of((pos)->member.next, (tmp), member))
 
