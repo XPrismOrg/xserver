@@ -97,6 +97,105 @@ use x::XSide;
 
 type Id = smithay::reexports::wayland_server::backend::ObjectId;
 
+/// a sandboxed application: the sandbox engine and the app id
+type AppKey = (String, String);
+
+/// what a Wayland client copied
+struct Held {
+    mimes: Vec<String>,
+    /// the connection that owns the X selection for it
+    conn: Rc<XSide>,
+    /// the sandbox the client is in, if any
+    app: Option<AppKey>,
+    /// WX11's own copy of the data, by MIME type, once another sandbox
+    /// (or none) got the focus: pastes then go through WX11, which asks
+    /// X who may have them. None: the client still serves them itself.
+    copy: Option<HashMap<String, Rc<RefCell<Slot>>>>,
+}
+
+type Waiter = Box<dyn FnOnce(&mut State, Option<&[u8]>)>;
+
+/// one type of a Held copy: its data once read, and who waits for it
+#[derive(Default)]
+struct Slot {
+    data: Option<Rc<Vec<u8>>>,
+    failed: bool,
+    waiting: Vec<Waiter>,
+}
+
+/// a namespace of an application's own (--sandbox-per-app), kept by an
+/// xns-listen process, which deletes it when it ends
+struct AppNamespace {
+    socket: String,
+    listener: std::process::Child,
+}
+
+impl Drop for AppNamespace {
+    fn drop(&mut self) {
+        // SIGTERM, so that it removes the namespace and the socket
+        if let Ok(pid) = libc::pid_t::try_from(self.listener.id()) {
+            // SAFETY: our child, not yet waited for
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+        }
+        let _ = self.listener.wait();
+    }
+}
+
+/// start xns-listen with a new namespace and socket; ready when it says so
+fn start_namespace(
+    display: Option<&str>,
+    grants: Option<&str>,
+    (engine, app_id): &AppKey,
+    number: usize,
+) -> Result<AppNamespace, String> {
+    use std::io::BufRead;
+    use std::os::unix::process::CommandExt;
+
+    let runtime = std::env::var("XDG_RUNTIME_DIR").map_err(|e| e.to_string())?;
+    let name = format!("wx11-{}-{number}", std::process::id());
+    let socket = format!("{runtime}/{name}");
+    let program = std::env::var_os("WX11_XNS_LISTEN").unwrap_or_else(|| "xns-listen".into());
+    let mut command = std::process::Command::new(program);
+    command.args(["--namespace", &name, "--create"]);
+    if let Some(display) = display {
+        command.args(["--display", display]);
+    }
+    if let Some(grants) = grants {
+        command.args(["--grant", grants]);
+    }
+    if !engine.is_empty() {
+        command.args(["--engine", engine]);
+    }
+    if !app_id.is_empty() {
+        command.args(["--app-id", app_id]);
+    }
+    command.arg(&socket).stdout(std::process::Stdio::piped());
+    // SAFETY: prctl is async-signal-safe
+    #[cfg(target_os = "linux")]
+    unsafe {
+        // the namespace goes when WX11 does, however it ends
+        command.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            Ok(())
+        });
+    }
+    let mut listener = command
+        .spawn()
+        .map_err(|e| format!("cannot run xns-listen: {e}"))?;
+    let out = listener.stdout.take().ok_or("no output")?;
+    let (said, heard) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = std::io::BufReader::new(out).read_line(&mut line);
+        let _ = said.send(line);
+    });
+    let namespace = AppNamespace { socket, listener };
+    match heard.recv_timeout(Duration::from_secs(5)) {
+        Ok(line) if line.trim() == "ready" => Ok(namespace),
+        _ => Err("xns-listen did not get ready".into()),
+    }
+}
+
 /// A Wayland toplevel shown as an X window.
 struct Toplevel {
     surface: ToplevelSurface,
@@ -170,7 +269,7 @@ pub struct State {
     handle: LoopHandle<'static, State>,
     /// the MIME types a Wayland client's selection offers, while it owns
     /// that X selection (CLIPBOARD, PRIMARY)
-    wayland_selection: HashMap<Sel, (Vec<String>, Rc<XSide>)>,
+    wayland_selection: HashMap<Sel, Held>,
     /// the types offered to Wayland clients for an X client's selection
     x_offer: HashMap<Sel, Vec<String>>,
     /// Wayland clients' pipes waiting for an X selection in a target, in
@@ -191,6 +290,10 @@ pub struct State {
     display_name: Option<String>,
     sandbox_display: Option<String>,
     sandbox_warned: bool,
+    /// --sandbox-per-app: the namespaces made so far
+    per_app: bool,
+    sandbox_grants: Option<String>,
+    namespaces: HashMap<AppKey, AppNamespace>,
     #[allow(dead_code)]
     security_context: SecurityContextState,
     toplevels: HashMap<Id, Toplevel>,
@@ -1031,6 +1134,8 @@ impl State {
             .get_data::<ClientState>()
             .and_then(|c| c.sandbox.clone());
         let display = match (&sandbox, &self.sandbox_display) {
+            // no namespace, no connection: never an unconfined one
+            (Some(ctx), _) if self.per_app => Some(self.namespace_for(app_key(ctx))?),
             (Some(_), Some(d)) => Some(d.clone()),
             (Some(ctx), None) => {
                 if !self.sandbox_warned {
@@ -1068,6 +1173,35 @@ impl State {
         };
         self.clients.insert(client.id(), (conn.clone(), token));
         Some(conn)
+    }
+
+    /// the socket of the application's namespace, made if needed
+    fn namespace_for(&mut self, app: AppKey) -> Option<String> {
+        if let Some(ns) = self.namespaces.get(&app) {
+            return Some(ns.socket.clone());
+        }
+        let made = start_namespace(
+            self.display_name.as_deref(),
+            self.sandbox_grants.as_deref(),
+            &app,
+            self.namespaces.len(),
+        );
+        match made {
+            Ok(ns) => {
+                let socket = ns.socket.clone();
+                self.namespaces.insert(app, ns);
+                Some(socket)
+            }
+            Err(e) => {
+                eprintln!("wx11: no namespace for {app:?}: {e}");
+                None
+            }
+        }
+    }
+
+    /// whether sandboxed clients are confined at all
+    fn confines(&self) -> bool {
+        self.per_app || self.sandbox_display.is_some()
     }
 
     /// drop the X connections of Wayland clients that are gone (X then
@@ -1367,7 +1501,7 @@ impl State {
                     if self
                         .wayland_selection
                         .get(&which)
-                        .is_some_and(|(_, c)| Rc::ptr_eq(c, conn))
+                        .is_some_and(|h| Rc::ptr_eq(&h.conn, conn))
                     {
                         self.wayland_selection.remove(&which);
                     }
@@ -1452,6 +1586,9 @@ impl SeatHandler for State {
     /// the client with the keyboard sees the clipboard
     fn focus_changed(&mut self, seat: &Seat<State>, focused: Option<&WlSurface>) {
         let client = focused.and_then(|s| self.dh.get_client(s.id()).ok());
+        if let Some(client) = &client {
+            self.take_over_selections(&client_app(client));
+        }
         set_data_device_focus(&self.dh, seat, client.clone());
         set_primary_focus(&self.dh, seat, client);
     }
@@ -1513,7 +1650,7 @@ impl State {
             .and_then(|c| c.get_data::<ClientState>().map(|d| d.sandbox.is_some()))
             .unwrap_or(false);
         match focus {
-            Some(surface) if sandboxed && self.sandbox_display.is_some() => self.conn_for(&surface),
+            Some(surface) if sandboxed && self.confines() => self.conn_for(&surface),
             _ => Some(self.x.clone()),
         }
     }
@@ -1530,7 +1667,7 @@ impl State {
         if self
             .wayland_selection
             .get(&which)
-            .is_some_and(|(_, c)| Rc::ptr_eq(c, &self.x))
+            .is_some_and(|h| Rc::ptr_eq(&h.conn, &self.x))
         {
             self.wayland_selection.remove(&which);
         }
@@ -1592,8 +1729,8 @@ impl State {
         let held = self
             .wayland_selection
             .get(&req.which)
-            .filter(|(_, c)| Rc::ptr_eq(c, conn))
-            .map(|(mimes, _)| mimes.clone());
+            .filter(|h| Rc::ptr_eq(&h.conn, conn))
+            .map(|h| h.mimes.clone());
         let Some(mimes) = held else {
             return conn.answer_clipboard(&req, None);
         };
@@ -1610,6 +1747,22 @@ impl State {
         let Some(mime) = mime else {
             return conn.answer_clipboard(&req, None);
         };
+        let copied = self
+            .wayland_selection
+            .get(&req.which)
+            .and_then(|h| h.copy.as_ref())
+            .and_then(|c| c.get(&mime).cloned());
+        if let Some(slot) = copied {
+            let conn = conn.clone();
+            self.when_read(
+                &slot,
+                Box::new(move |_, data| {
+                    conn.answer_clipboard(&req, data);
+                    conn.flush();
+                }),
+            );
+            return;
+        }
         let Ok((reader, writer)) = std::io::pipe() else {
             return conn.answer_clipboard(&req, None);
         };
@@ -1670,6 +1823,114 @@ impl State {
             }),
             Err(e) => eprintln!("wx11: clipboard: {e}"),
         }
+    }
+
+    /// run then with the data of a slot, now or once it is read
+    fn when_read(&mut self, slot: &Rc<RefCell<Slot>>, then: Waiter) {
+        let (data, failed) = {
+            let s = slot.borrow();
+            (s.data.clone(), s.failed)
+        };
+        match data {
+            Some(data) => then(self, Some(&data)),
+            None if failed => then(self, None),
+            None => slot.borrow_mut().waiting.push(then),
+        }
+    }
+
+    /// Before a client of another sandbox (or of none) gets the focus: a
+    /// Wayland client would hand its data to that client directly, past
+    /// the X server's namespaces. Take a copy and offer it ourselves.
+    fn take_over_selections(&mut self, focus: &Option<AppKey>) {
+        if !self.confines() {
+            return;
+        }
+        for which in [Sel::Clipboard, Sel::Primary] {
+            let Some(held) = self.wayland_selection.get(&which) else {
+                continue;
+            };
+            if held.copy.is_some() || held.app == *focus {
+                continue;
+            }
+            // a client may offer any number of types; real ones, few
+            let mimes: Vec<String> = held.mimes.iter().take(32).cloned().collect();
+            let mut copy = HashMap::new();
+            for mime in &mimes {
+                copy.insert(mime.clone(), self.read_copy(which, mime.clone()));
+            }
+            if let Some(held) = self.wayland_selection.get_mut(&which) {
+                held.copy = Some(copy);
+            }
+            // replaces the client's source: no direct transfers any more
+            match which {
+                Sel::Clipboard => set_data_device_selection(&self.dh, &self.seat, mimes, ()),
+                Sel::Primary => set_primary_selection(&self.dh, &self.seat, mimes, ()),
+                Sel::Dnd => {}
+            }
+        }
+    }
+
+    /// read one type of the selection from its Wayland client
+    fn read_copy(&mut self, which: Sel, mime: String) -> Rc<RefCell<Slot>> {
+        let slot = Rc::new(RefCell::new(Slot::default()));
+        let fail = |slot: &Rc<RefCell<Slot>>| slot.borrow_mut().failed = true;
+        let Ok((reader, writer)) = std::io::pipe() else {
+            fail(&slot);
+            return slot;
+        };
+        let asked = match which {
+            Sel::Primary => {
+                request_primary_client_selection(&self.seat, mime, writer.into()).is_ok()
+            }
+            _ => request_data_device_client_selection(&self.seat, mime, writer.into()).is_ok(),
+        };
+        if !asked {
+            fail(&slot);
+            return slot;
+        }
+        let mut data = Vec::new();
+        let progress = Progress::new();
+        let (s, p) = (slot.clone(), progress.clone());
+        let source = Generic::new(reader, Interest::READ, Mode::Level);
+        let added = self.handle.insert_source(source, move |_, reader, state| {
+            use std::io::Read;
+            let mut chunk = [0u8; 65536];
+            // SAFETY: the reader is not replaced or dropped here
+            let n = unsafe { reader.get_mut() }.read(&mut chunk).unwrap_or(0);
+            if n > 0 && data.len() < 64 << 20 {
+                data.extend_from_slice(&chunk[..n]);
+                p.moved();
+                return Ok(PostAction::Continue);
+            }
+            p.done();
+            let data = Rc::new(std::mem::take(&mut data));
+            let waiting = {
+                let mut slot = s.borrow_mut();
+                slot.data = Some(data.clone());
+                std::mem::take(&mut slot.waiting)
+            };
+            for then in waiting {
+                then(state, Some(&data));
+            }
+            Ok(PostAction::Remove)
+        });
+        match added {
+            Ok(token) => {
+                let s = slot.clone();
+                // a client that never finishes: whoever waits gets nothing
+                // (their pipes close, X requests are answered when asked)
+                self.give_up_when_stalled(token, progress, move || {
+                    let mut slot = s.borrow_mut();
+                    slot.failed = true;
+                    slot.waiting.clear();
+                });
+            }
+            Err(e) => {
+                eprintln!("wx11: clipboard: {e}");
+                fail(&slot);
+            }
+        }
+        slot
     }
 
     /// Writes a paste to a Wayland client as its pipe takes it, from the
@@ -1747,6 +2008,22 @@ impl State {
     }
 }
 
+fn app_key(ctx: &SecurityContext) -> AppKey {
+    (
+        ctx.sandbox_engine.clone().unwrap_or_default(),
+        // without an app id, each sandbox instance is its own
+        ctx.app_id
+            .clone()
+            .or_else(|| ctx.instance_id.clone())
+            .unwrap_or_default(),
+    )
+}
+
+fn client_app(client: &Client) -> Option<AppKey> {
+    let data = client.get_data::<ClientState>()?;
+    data.sandbox.as_ref().map(app_key)
+}
+
 fn sel(ty: SelectionTarget) -> Sel {
     match ty {
         SelectionTarget::Clipboard => Sel::Clipboard,
@@ -1776,7 +2053,11 @@ impl SelectionHandler for State {
         // the selection is held through the connection of the client
         // that set it (only the focused client can)
         let conn = self.clipboard_conn();
-        if let Some((_, old)) = self.wayland_selection.remove(&which) {
+        let app = self
+            .keyboard
+            .current_focus()
+            .and_then(|s| client_app(&s.client()?));
+        if let Some(Held { conn: old, .. }) = self.wayland_selection.remove(&which) {
             if conn.as_ref().is_none_or(|c| !Rc::ptr_eq(c, &old)) {
                 old.disown_clipboard(which);
             }
@@ -1786,7 +2067,15 @@ impl SelectionHandler for State {
         };
         if !mimes.is_empty() {
             conn.own_clipboard(which);
-            self.wayland_selection.insert(which, (mimes, conn));
+            self.wayland_selection.insert(
+                which,
+                Held {
+                    mimes,
+                    conn,
+                    app,
+                    copy: None,
+                },
+            );
         } else {
             conn.disown_clipboard(which);
         }
@@ -1805,6 +2094,24 @@ impl SelectionHandler for State {
         // asked through the pasting client's connection; none: the fd
         // closes, an empty paste
         if let Some(conn) = self.clipboard_conn() {
+            if let Some(held) = self.wayland_selection.get(&which) {
+                if let Some(copy) = &held.copy {
+                    // X says whether this client may have it
+                    if conn.selection_owner(which) == Some(held.conn.sel_win()) {
+                        if let Some(slot) = copy.get(&mime_type).cloned() {
+                            self.when_read(
+                                &slot,
+                                Box::new(move |state, data| {
+                                    if let Some(data) = data {
+                                        state.write_paste(fd, data.to_vec());
+                                    }
+                                }),
+                            );
+                        }
+                    }
+                    return;
+                }
+            }
             // text in UTF-8 whichever text type was asked for; anything
             // else by its MIME type, which X clients name the target with
             let target = if x::is_text(&mime_type) || TEXT_TYPES.contains(&mime_type.as_str()) {
@@ -1835,7 +2142,7 @@ impl State {
         let sandboxed = client
             .get_data::<ClientState>()
             .is_some_and(|c| c.sandbox.is_some());
-        if sandboxed && self.sandbox_display.is_some() {
+        if sandboxed && self.confines() {
             return self.clients.get(&client.id()).map(|(c, _)| c.clone());
         }
         Some(self.x.clone())
@@ -1912,7 +2219,12 @@ impl State {
             d.conn.own_clipboard(Sel::Dnd);
             d.conn.dnd_source_enter(w, version, &types);
             d.target = Some((w, false));
-            let held = (d.mimes.clone(), d.conn.clone());
+            let held = Held {
+                mimes: d.mimes.clone(),
+                conn: d.conn.clone(),
+                app: None,
+                copy: None,
+            };
             d.conn.dnd_source_position(w, x, y, time);
             d.conn.flush();
             self.wayland_selection.insert(Sel::Dnd, held);
@@ -2030,7 +2342,7 @@ impl State {
         if self
             .wayland_selection
             .get(&Sel::Dnd)
-            .is_some_and(|(_, c)| Rc::ptr_eq(c, &d.conn))
+            .is_some_and(|h| Rc::ptr_eq(&h.conn, &d.conn))
         {
             self.wayland_selection.remove(&Sel::Dnd);
             d.conn.disown_clipboard(Sel::Dnd);
@@ -2557,13 +2869,15 @@ impl SecurityContextHandler for State {
 fn usage() -> ! {
     eprintln!(
         "usage: wx11 [--display DISPLAY] [--socket NAME] [--sandbox-display DISPLAY]\n\
+         [--sandbox-per-app [--sandbox-grant CAP,...]]\n\
          \n\
          Shows the windows of Wayland applications as X11 windows on the X\n\
          server DISPLAY (default: $DISPLAY). Listens on the Wayland socket NAME\n\
          in $XDG_RUNTIME_DIR (default: the first free wayland-N) and prints\n\
          WAYLAND_DISPLAY=NAME once it accepts clients. Each Wayland client gets\n\
          an X connection of its own; clients of a sandbox (wp_security_context_v1)\n\
-         connect to the sandbox display instead, e.g. an XPrism namespace socket."
+         connect to the sandbox display instead, e.g. an XPrism namespace socket,\n\
+         or with --sandbox-per-app get a namespace for each application."
     );
     std::process::exit(2);
 }
@@ -2572,15 +2886,23 @@ fn main() {
     let mut display_name: Option<String> = None;
     let mut socket_name: Option<String> = None;
     let mut sandbox_display: Option<String> = None;
+    let mut per_app = false;
+    let mut sandbox_grants: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--display" | "-d" => display_name = Some(args.next().unwrap_or_else(|| usage())),
             "--socket" | "-s" => socket_name = Some(args.next().unwrap_or_else(|| usage())),
             "--sandbox-display" => sandbox_display = Some(args.next().unwrap_or_else(|| usage())),
+            "--sandbox-per-app" => per_app = true,
+            "--sandbox-grant" => sandbox_grants = Some(args.next().unwrap_or_else(|| usage())),
             "--help" | "-h" => usage(),
             _ => usage(),
         }
+    }
+
+    if per_app && sandbox_display.is_some() || !per_app && sandbox_grants.is_some() {
+        usage();
     }
 
     let x = match XSide::connect(display_name.as_deref(), true, None) {
@@ -2729,6 +3051,9 @@ fn main() {
         display_name,
         sandbox_display,
         sandbox_warned: false,
+        per_app,
+        sandbox_grants,
+        namespaces: HashMap::new(),
         toplevels: HashMap::new(),
         popups: HashMap::new(),
         start: Instant::now(),

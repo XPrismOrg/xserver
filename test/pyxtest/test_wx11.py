@@ -694,6 +694,76 @@ class TestSandbox:
             p.wait_for("pasted into the box")
 
 
+class TestNamespacePerApp:
+    """--sandbox-per-app: every sandboxed application gets a namespace of
+    its own, and Wayland clients cannot pass data around X's rules"""
+
+    xserver_args = TestSandbox.xserver_args
+    _namespace_of = TestSandbox._namespace_of
+
+    @contextlib.contextmanager
+    def _wx11(self, xserver, tmp_path, *args):
+        from test_xns_listen import _xauth_file
+        build = Path(os.environ.get("XSERVER_BUILDDIR", Path(__file__).parents[2] / "build"))
+        runtime = tempfile.mkdtemp(prefix="wx11-")
+        env = dict(os.environ, DISPLAY=f":{xserver.display_num}", XDG_RUNTIME_DIR=runtime,
+                   XAUTHORITY=_xauth_file(tmp_path / "xauth", xserver.display_num),
+                   WX11_XNS_LISTEN=str(build / "utils" / "xns-listen" / "xns-listen"))
+        env.pop("WAYLAND_DISPLAY", None)
+        self.procs = [Proc([str(WX11), "--sandbox-per-app", *args], env)]
+        try:
+            line = self.procs[0].line()
+            assert line and line.startswith("WAYLAND_DISPLAY="), (line, self.procs[0].stderr())
+            env["WAYLAND_DISPLAY"] = line.split("=", 1)[1]
+            yield env
+        finally:
+            for p in reversed(self.procs):
+                p.stop()
+            shutil.rmtree(runtime, ignore_errors=True)
+
+    def _run(self, xserver, env, title, app, *args):
+        """a client, in a sandbox as app unless app is None, focused"""
+        from test_xns_listen import COOKIE_PROTO, ROOT_COOKIE
+        box = ["--security-context", app] if app else []
+        c = Proc([str(CLIENT), "--title", title, *box, *args], env)
+        self.procs.append(c)
+        c.wait_for("drawn 64 48")
+        auth = (COOKIE_PROTO, ROOT_COOKIE)
+        conn = RawX11Connection(xserver.display_num, auth=auth)
+        win = _window_named(conn, title)
+        assert win, self.procs[0].stderr()
+        Input(xserver, auth).focus(win)
+        return c, win
+
+    def test_each_application_has_its_own(self, xserver, tmp_path):
+        from test_xns_listen import _manager
+        with self._wx11(xserver, tmp_path) as env:
+            wins = [self._run(xserver, env, title, app)[1] for title, app in
+                    [("a", "org.example.A"), ("b", "org.example.B"), ("a2", "org.example.A")]]
+            manager, opcode = _manager(xserver)
+            a, b, a2 = [self._namespace_of(manager, opcode, w) for w in wins]
+            assert a[1] == "org.example.A" and b[1] == "org.example.B"
+            assert "root" not in (a[0], b[0]) and a[0] != b[0] and a2 == a
+
+    @pytest.mark.parametrize("source, target, grant, gets", [
+        (None, "org.example.B", None, False),
+        ("org.example.A", "org.example.B", None, False),
+        ("org.example.A", None, None, False),
+        ("org.example.A", "org.example.A", None, True),
+        (None, "org.example.B", "clipboard.read", True),
+    ], ids=["session-to-app", "app-to-app", "app-to-session", "same-app", "granted"])
+    def test_wayland_paste_follows_the_namespaces(self, xserver, tmp_path,
+                                                  source, target, grant, gets):
+        args = ["--sandbox-grant", grant] if grant else []
+        with self._wx11(xserver, tmp_path, *args) as env:
+            copier, _ = self._run(xserver, env, "copier", source, "--copy", "the secret")
+            copier.wait_for("copied")
+            paster, _ = self._run(xserver, env, "paster", target, "--paste")
+            paster.wait_for("keyboard enter")
+            heard = paster.heard(2.0)
+            assert ("pasted the secret" in heard) == gets, heard
+
+
 def _answer_incr(conn, chunks, utf8, incr):
     """X owner side: answer the next SelectionRequest in INCR chunks. The
     atoms are interned beforehand: a round trip here would take the
