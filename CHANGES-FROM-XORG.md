@@ -296,9 +296,10 @@ X.Org Server:
 
 - **Platforms:** Linux, FreeBSD, OpenBSD, NetBSD and DragonFly BSD.
   macOS and Windows are no longer supported.
-- **CI:** every push builds and tests on Linux (the full suite, with the
-  compositor on and off, including piglit, the X Test Suite and a
-  virtual KMS device) and on the four BSDs (unit tests and the Python
+- **CI:** every push builds and tests on Linux (the full suite,
+  including piglit, the X Test Suite and a
+  virtual KMS device; the unit and protocol tests also under
+  AddressSanitizer and UndefinedBehaviorSanitizer) and on the four BSDs (unit tests and the Python
   test suite).
 - **Tests:** every security check has a test that is shown to fail when
   the check is removed. The Python suite also passes with glamor on AMD

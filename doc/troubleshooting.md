@@ -40,9 +40,8 @@ log says `Atomic modesetting disabled`.
 
 **Ruled out on the way**, in case your blinking has another cause:
 FreeSync (no window had `_VARIABLE_REFRESH`), xfwm4's vblank mode
-(`xpresent` instead of `auto` changed nothing), the browser's hardware
-video decoding (software decoding blinked too), and XPrism's built-in
-compositor (xfwm4 was compositing, so it had stepped aside).
+(`xpresent` instead of `auto` changed nothing), and the browser's hardware
+video decoding (software decoding blinked too).
 
 ## A configuration change has no effect after logging out
 

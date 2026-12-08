@@ -26,7 +26,7 @@ adds the features below. [CHANGES-FROM-XORG.md](CHANGES-FROM-XORG.md)
 lists every difference from the X.Org Server, including what was
 removed.
 
-The current version is **26.11.02**. Versions are `YY.MM.NN`, the NNth
+The current version is **26.12.01**. Versions are `YY.MM.NN`, the NNth
 release of that month, with `.PP` added for patch releases (`26.11.01.01`).
 
 ## Screenshots
@@ -37,8 +37,7 @@ release of that month, with `.PP` added for patch releases (`26.11.01.01`).
 hardware (kmsgrab), not from the X server. glxgears renders on the AMD
 iGPU that drives the panel, vkcube on the NVIDIA GPU through PRIME, and
 foot is a Wayland application shown as an X window by
-[WX11](wx11/README.md). xfwm4 manages the windows. (The picture was taken with 26.11, which
-still had a built-in compositor.)*
+[WX11](wx11/README.md). xfwm4 manages the windows.*
 
 ## Features
 
@@ -92,8 +91,9 @@ bypasses XPrism's namespace checks. See
 ### Wayland applications
 
 [WX11](wx11/README.md) runs Wayland applications as ordinary X windows,
-managed by any X11 window manager: toplevels, popups, subsurfaces,
-keyboard and pointer, the clipboard and primary selection in any type,
+managed by any X11 window manager: toplevels (with maximize, fullscreen
+and their own title bars), popups, subsurfaces, keyboard, pointer and
+cursors, the clipboard and primary selection in any type,
 drag and drop from X applications, transparency. Each Wayland
 application gets an X connection of its own, so XPrism's permissions
 apply to it like to any X client, and sandboxed ones (via
@@ -174,29 +174,10 @@ virtual terminal:
 xinit /usr/bin/startxfce4 -- /usr/local/bin/Xorg :1 vt2
 ```
 
-The modesetting driver's XPrism options go in `xorg.conf`; all are off
-by default:
-
-```
-Section "Device"
-    Identifier "gpu"
-    Driver     "modesetting"
-    Option     "HDR"       "true"   # HDR monitors, from their EDID
-    Option     "EDR"       "true"   # laptop panels: brighter HDR highlights
-    Option     "WideGamut" "true"   # wide-gamut SDR monitors
-EndSection
-```
-
-Each can also be changed while the server runs, per output:
-
-```sh
-xrandr --output eDP-1 --set EDR 1
-xrandr --output DP-1 --set HDR 1
-```
-
 ### Wayland applications
 
-[WX11](wx11/README.md) shows Wayland applications as X windows:
+[WX11](wx11/README.md) shows Wayland applications as X windows, with
+their own cursors and window controls:
 
 ```sh
 wx11/target/release/wx11 &        # prints WAYLAND_DISPLAY=wayland-N
@@ -216,11 +197,12 @@ __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia glxinfo -B
 
 ## Status
 
-The current release is **26.11.02**.
+The current version is **26.12.01**.
 
 Every push is built and tested in CI. On Linux this is the full test
 suite: XPrism's own tests,
-piglit, the X Test Suite, and display tests on a virtual KMS device. The
+piglit, the X Test Suite, and display tests on a virtual KMS device. The unit and protocol tests also run under
+AddressSanitizer and UndefinedBehaviorSanitizer. The
 BSDs run the Python test suite. Every security check has a test, which
 is shown to fail when the check is removed.
 

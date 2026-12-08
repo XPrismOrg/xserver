@@ -493,7 +493,7 @@ ProcessCommandLine(int argc, char *argv[])
             if (++i >= argc)
                 UseMsg();
             else
-                ErrorF("Ignoring -compositor: XPrism no longer has a built-in compositor\n");
+                ErrorF("Ignoring -compositor\n");
         }
         else if (strcmp(argv[i], "-c") == 0) {
             defaultKeyboardControl.click = 0;
