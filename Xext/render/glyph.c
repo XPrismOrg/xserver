@@ -186,11 +186,22 @@ HashGlyph(xGlyphInfo * gi,
     return Success;
 }
 
+/* A glyph's hash starts the search for it. The bytes need not be aligned:
+   AddGlyphs hashes into packed per-request records. */
+static CARD32
+GlyphSignature(const unsigned char *sha1)
+{
+    CARD32 signature;
+
+    memcpy(&signature, sha1, sizeof(signature));
+    return signature;
+}
+
 GlyphPtr
 FindGlyphByHash(unsigned char sha1[20], int format)
 {
     GlyphRefPtr gr;
-    CARD32 signature = *(CARD32 *) sha1;
+    CARD32 signature = GlyphSignature(sha1);
 
     if (!globalGlyphs[format].hashSet)
         return NULL;
@@ -262,7 +273,7 @@ FreeGlyph(GlyphPtr glyph, int format)
                 first = i;
             }
 
-        signature = *(CARD32 *) glyph->sha1;
+        signature = GlyphSignature(glyph->sha1);
         gr = FindGlyphRef(&globalGlyphs[format], signature, TRUE, glyph->sha1);
         if (gr - globalGlyphs[format].table != first)
             DuplicateRef(glyph, "Found wrong one");
@@ -285,7 +296,7 @@ AddGlyph(GlyphSetPtr glyphSet, GlyphPtr glyph, Glyph id)
 
     CheckDuplicates(&globalGlyphs[glyphSet->fdepth], "AddGlyph top global");
     /* Locate existing matching glyph */
-    signature = *(CARD32 *) glyph->sha1;
+    signature = GlyphSignature(glyph->sha1);
     gr = FindGlyphRef(&globalGlyphs[glyphSet->fdepth], signature,
                       TRUE, glyph->sha1);
     if (gr->glyph && gr->glyph != DeletedGlyph && gr->glyph != glyph) {
