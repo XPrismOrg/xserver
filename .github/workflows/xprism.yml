@@ -101,8 +101,8 @@ jobs:
         timeout-minutes: 90
         env:
             MESON_ARGS: -Dprefix=/usr -Dxephyr=true -Dxorg=true -Dxvfb=true -Db_sanitize=address,undefined
-            ASAN_OPTIONS: detect_leaks=0
-            UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+            ASAN_OPTIONS: detect_leaks=0:log_path=/tmp/san
+            UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1:log_path=/tmp/san
             LIBGL_ALWAYS_SOFTWARE: 1
         steps:
             - uses: actions/checkout@v6
@@ -119,6 +119,10 @@ jobs:
               run: .github/scripts/meson-build.sh
             - name: test
               run: meson test -C "$MESON_BUILDDIR" --suite unit --suite pyxtest --timeout-multiplier 4 --print-errorlogs
+            # the servers' own output goes to temporary files
+            - name: sanitizer reports
+              if: failure()
+              run: cat /tmp/san.* || echo "none written"
 
     freebsd:
         runs-on: ubuntu-latest
