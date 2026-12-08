@@ -242,6 +242,11 @@ void hookSelectionFilter(CallbackListPtr *pcbl, void *unused, void *calldata)
     if (subj->ns->superPower)
         return;
 
+    /* the filter runs before dix checks the atom: renaming a bad one would
+       turn BadAtom into a selection shared by every bad atom */
+    if (!ValidAtom(param->selection))
+        return;
+
     if (sessionSelectionGranted(subj, param->selection, param->op))
         return;
 
@@ -256,7 +261,7 @@ void hookSelectionFilter(CallbackListPtr *pcbl, void *unused, void *calldata)
         case SELECTION_FILTER_SETOWNER:
         case SELECTION_FILTER_CONVERT:
         case SELECTION_FILTER_LISTEN:
-            // TODO: check whether window really belongs to the client
+            /* dix checks the client's access to the window */
             param->selection = realSelection;
         break;
 
