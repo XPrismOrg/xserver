@@ -235,7 +235,7 @@ DENIED = ([BAD_ACCESS], [BAD_WINDOW])
 
 def _errors(conn, data):
     conn.send_request(data)
-    seq = conn.send_request(struct.pack("<BxHI", X_GET_SELECTION_OWNER, 2, 0))
+    seq = conn.send_request(struct.pack("<BxH", 43, 1))          # GetInputFocus
     errors = []
     while True:
         r = conn.recv_response(timeout=5.0)
@@ -462,3 +462,16 @@ class TestIncrTransfer:
         assert wid == swid
         assert _owner(session, clip) != 0
         assert _errors(writer, _put(swid, prop, ATOM_STRING, b"x")) in DENIED
+
+
+BAD_ATOM = 5
+
+
+@pytest.mark.parametrize("cookie", [SESSION_COOKIE, SANDBOX_COOKIE],
+                         ids=["unconfined", "confined"])
+def test_a_selection_that_is_no_atom_is_refused(xserver, cookie):
+    """Namespaces rename selections; a bad atom must stay an error"""
+    conn = _connect(xserver, cookie)
+    conn.send_request(struct.pack("<BxHI", X_GET_SELECTION_OWNER, 2, 0x7FFFFFF))
+    r = conn.recv_response(timeout=5.0)
+    assert isinstance(r, X11Error) and r.error_code == BAD_ATOM, r
