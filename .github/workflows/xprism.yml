@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# XPrism CI: Linux (full build and test suite), FreeBSD and OpenBSD (build
+# XPrism CI: Linux (full build and test suite, and a sanitizer build), FreeBSD and OpenBSD (build
 # and unit tests). The upstream XLibre workflows are disabled in this repo;
 # this one reuses their package and build scripts.
 name: XPrism CI
@@ -93,6 +93,32 @@ jobs:
                       __BUILD/meson-logs/*
                       __BUILD/test/piglit-results/*/summary
                       __BUILD/test/piglit-results/*/long-summary
+
+    # The unit and protocol tests again, with AddressSanitizer and
+    # UndefinedBehaviorSanitizer: the first memory error fails the job.
+    sanitizers:
+        runs-on: ubuntu-latest
+        timeout-minutes: 90
+        env:
+            MESON_ARGS: -Dprefix=/usr -Dxephyr=true -Dxorg=true -Dxvfb=true -Db_sanitize=address,undefined
+            ASAN_OPTIONS: detect_leaks=0
+            UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+            LIBGL_ALWAYS_SOFTWARE: 1
+        steps:
+            - uses: actions/checkout@v6
+            - uses: ./.github/actions/ubuntu-install-pkg
+            - name: prepare build environment
+              run: |
+                MACHINE=`gcc -dumpmachine`
+                echo "PKG_CONFIG_PATH=$X11_PREFIX/share/pkgconfig:$X11_PREFIX/lib/$MACHINE/pkgconfig:$X11_PREFIX/lib/pkgconfig:$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
+            - name: X11 prereqs
+              run: |
+                export XTEST_DIR="$X11_BUILD_DIR/xts" PIGLIT_DIR="$X11_BUILD_DIR/piglit" GOXPROTO_DIR="$X11_BUILD_DIR/goxproto"
+                .github/scripts/ubuntu/install-prereq.sh
+            - name: build
+              run: .github/scripts/meson-build.sh
+            - name: test
+              run: meson test -C "$MESON_BUILDDIR" --suite unit --suite pyxtest --timeout-multiplier 4 --print-errorlogs
 
     freebsd:
         runs-on: ubuntu-latest
