@@ -138,12 +138,8 @@ The default is
 .TP
 .BI "Option \*qAtomic\*q \*q" boolean \*q
 Use atomic modesetting when the kernel driver supports it.  The default is
-.B off,
-or
-.B on
-when the
-.B HDR
-option is on, since HDR output needs atomic modesetting.  Atomic page flips
+.B off.
+Atomic page flips
 have shown old or black frames for a moment during video on some AMD
 hardware.
 .TP
