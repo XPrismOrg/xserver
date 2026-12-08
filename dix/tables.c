@@ -333,20 +333,20 @@ int (*ProcVector[256]) (ClientPtr /* client */) = {
 
 int (*SwappedProcVector[256]) (ClientPtr /* client */) = {
     ProcBadRequest,
-    ProcCreateWindow,
-    ProcChangeWindowAttributes,
+    SProcCreateWindow,
+    SProcChangeWindowAttributes,
     ProcGetWindowAttributes,
-    ProcDestroyWindow,
-    ProcDestroySubwindows,              /* 5 */
-    ProcChangeSaveSet,
+    SProcDestroyWindow,
+    SProcDestroySubwindows,              /* 5 */
+    SProcChangeSaveSet,
     SProcReparentWindow,
-    ProcMapWindow,
-    ProcMapSubwindows,
-    ProcUnmapWindow,                    /* 10 */
-    ProcUnmapSubwindows,
-    ProcConfigureWindow,
-    ProcCirculateWindow,
-    ProcGetGeometry,
+    SProcMapWindow,
+    SProcMapSubwindows,
+    SProcUnmapWindow,                    /* 10 */
+    SProcUnmapSubwindows,
+    SProcConfigureWindow,
+    SProcCirculateWindow,
+    SProcGetGeometry,
     ProcQueryTree,                      /* 15 */
     ProcInternAtom,
     ProcGetAtomName,
@@ -356,92 +356,92 @@ int (*SwappedProcVector[256]) (ClientPtr /* client */) = {
     ProcListProperties,
     ProcSetSelectionOwner,
     ProcGetSelectionOwner,
-    ProcConvertSelection,
-    ProcSendEvent,                      /* 25 */
+    SProcConvertSelection,
+    SProcSendEvent,                     /* 25 */
     ProcGrabPointer,
     ProcUngrabPointer,
     ProcGrabButton,
     SProcUngrabButton,
     SProcChangeActivePointerGrab,       /* 30 */
-    ProcGrabKeyboard,
+    SProcGrabKeyboard,
     ProcUngrabKeyboard,
-    ProcGrabKey,
+    SProcGrabKey,
     SProcUngrabKey,
     ProcAllowEvents,
     ProcGrabServer,
     ProcUngrabServer,
     ProcQueryPointer,
-    ProcGetMotionEvents,
+    SProcGetMotionEvents,
     SProcTranslateCoords,               /*40 */
-    ProcWarpPointer,
+    SProcWarpPointer,
     SProcSetInputFocus,
     ProcGetInputFocus,
     ProcQueryKeymap,
-    ProcOpenFont,                      /* 45 */
+    SProcOpenFont,                      /* 45 */
     ProcCloseFont,
     ProcQueryFont,
     ProcQueryTextExtents,
-    ProcListFonts,
-    ProcListFontsWithInfo,             /* 50 */
+    SProcListFonts,
+    SProcListFontsWithInfo,             /* 50 */
     SProcSetFontPath,
     ProcGetFontPath,
-    ProcCreatePixmap,
-    ProcFreePixmap,
-    ProcCreateGC,                      /* 55 */
-    ProcChangeGC,
-    ProcCopyGC,
-    ProcSetDashes,
-    ProcSetClipRectangles,
-    ProcFreeGC,                         /* 60 */
-    ProcClearToBackground,
-    ProcCopyArea,
-    ProcCopyPlane,
-    ProcPolyPoint,
-    ProcPolyLine,                       /* 65 */
-    ProcPolySegment,
-    ProcPolyRectangle,
-    ProcPolyArc,
+    SProcCreatePixmap,
+    SProcFreePixmap,
+    SProcCreateGC,                      /* 55 */
+    SProcChangeGC,
+    SProcCopyGC,
+    SProcSetDashes,
+    SProcSetClipRectangles,
+    SProcFreeGC,                         /* 60 */
+    SProcClearToBackground,
+    SProcCopyArea,
+    SProcCopyPlane,
+    SProcPolyPoint,
+    SProcPolyLine,                       /* 65 */
+    SProcPolySegment,
+    SProcPolyRectangle,
+    SProcPolyArc,
     SProcFillPoly,
-    ProcPolyFillRectangle,              /* 70 */
-    ProcPolyFillArc,
+    SProcPolyFillRectangle,              /* 70 */
+    SProcPolyFillArc,
     SProcPutImage,
-    ProcGetImage,
+    SProcGetImage,
     ProcPolyText,
     ProcPolyText,                       /* 75 */
-    ProcImageText8,
-    ProcImageText16,
-    ProcCreateColormap,
-    ProcFreeColormap,
+    SProcImageText,
+    SProcImageText,
+    SProcCreateColormap,
+    SProcFreeColormap,
     SProcCopyColormapAndFree,           /* 80 */
-    ProcInstallColormap,
-    ProcUninstallColormap,
+    SProcInstallColormap,
+    SProcUninstallColormap,
     ProcListInstalledColormaps,
-    ProcAllocColor,
-    ProcAllocNamedColor,               /* 85 */
-    ProcAllocColorCells,
-    ProcAllocColorPlanes,
-    ProcFreeColors,
-    ProcStoreColors,
-    ProcStoreNamedColor,               /* 90 */
+    SProcAllocColor,
+    SProcAllocNamedColor,               /* 85 */
+    SProcAllocColorCells,
+    SProcAllocColorPlanes,
+    SProcFreeColors,
+    SProcStoreColors,
+    SProcStoreNamedColor,               /* 90 */
     ProcQueryColors,
     ProcLookupColor,
-    ProcCreateCursor,
+    SProcCreateCursor,
     ProcCreateGlyphCursor,
     ProcFreeCursor,                     /* 95 */
-    ProcRecolorCursor,
-    ProcQueryBestSize,
+    SProcRecolorCursor,
+    SProcQueryBestSize,
     ProcQueryExtension,
     ProcListExtensions,
-    ProcChangeKeyboardMapping,         /* 100 */
+    SProcChangeKeyboardMapping,         /* 100 */
     ProcGetKeyboardMapping,
     SProcChangeKeyboardControl,
     ProcGetKeyboardControl,
     ProcBell,
-    ProcChangePointerControl,          /* 105 */
+    SProcChangePointerControl,          /* 105 */
     ProcGetPointerControl,
     ProcSetScreenSaver,
     ProcGetScreenSaver,
-    ProcChangeHosts,
+    SProcChangeHosts,
     ProcListHosts,                      /* 110 */
     ProcChangeAccessControl,
     ProcChangeCloseDownMode,
