@@ -209,63 +209,6 @@ void
 void compMarkAncestors(WindowPtr pWin);
 
 /*
- * compscene.c: XPrism scene compositor
- */
-
-bool compSceneScreenInit(ScreenPtr pScreen);
-void compSceneYield(ClientPtr pClient, WindowPtr pWin);
-void compSceneResume(ClientPtr pClient, WindowPtr pWin);
-void compSceneExtensionInit(void);
-void compSceneValidate(ScreenPtr pScreen);
-extern int compSceneHold;
-
-/*
- * compcolorext.c: XPRISM-COLOR, windows' colour spaces
- */
-
-bool compColorScreenInit(ScreenPtr pScreen);
-void compColorExtensionInit(void);
-/* 0 if top-level window top is shown as it is; otherwise a value that
-   changes whenever its conversion does */
-unsigned compColorState(WindowPtr top);
-/* pRegion (screen coordinates) of top was drawn on */
-void compColorDamage(WindowPtr top, RegionPtr pRegion);
-/* what to show for top: content, or content converted */
-PixmapPtr compColorSource(WindowPtr top, PixmapPtr content);
-void compColorWindowDestroy(WindowPtr pWin);
-void compColorCloseScreen(ScreenPtr pScreen);
-/* changes with any description or output colour space */
-unsigned compColorSerial(void);
-/* a copy of an sRGB pixmap as the output shows it, or NULL */
-PixmapPtr compColorConvertedCopy(ScreenPtr pScreen, PixmapPtr src, PictFormatPtr format);
-bool compColorOutputIsSRGB(ScreenPtr pScreen);
-/* an sRGB colour as the output shows it, in format's layout */
-CARD32 compColorConvertPixel(ScreenPtr pScreen, PictFormatPtr format, CARD32 pixel);
-/* composition in linear light (doc/color.md, "Composition in linear light") */
-bool compColorLinear(ScreenPtr pScreen);
-bool compColorShownAsIs(WindowPtr top);
-PixmapPtr compColorFloatPixmap(ScreenPtr pScreen, int w, int h);
-PictFormatPtr compColorFloatFormat(ScreenPtr pScreen);
-PicturePtr compColorLinearSolid(ScreenPtr pScreen, PictFormatPtr format, CARD32 pixel,
-                                double alpha);
-void compColorEncodeLinear(ScreenPtr pScreen, PixmapPtr pLin, int ox, int oy,
-                           PicturePtr pDst, int dx, int dy, RegionPtr pRegion);
-/* CRTCs whose monitors show other colour spaces than the one composed
-   for: convert what they show of pRegion (screen coordinates), composed
-   in pDst (the root window, origin dx, dy). Composing in linear light,
-   compColorEncodeLinear does that. */
-void compColorEncodeCrtcs(ScreenPtr pScreen, PicturePtr pDst, int dx, int dy,
-                          RegionPtr pRegion);
-/* whether the CRTCs' colour spaces or where they are changed since the
-   last call: everything must be composed again */
-bool compColorCrtcsChanged(ScreenPtr pScreen);
-/* OutputColorSpaceNotify for outputs whose space changed (0.3) */
-void compColorCheckOutputs(ScreenPtr pScreen);
-void compColorUpdateEDR(ScreenPtr pScreen);
-bool compColorEDRMoving(ScreenPtr pScreen);
-void compColorStopEDR(ScreenPtr pScreen);
-
-/*
  * compoverlay.c
  */
 

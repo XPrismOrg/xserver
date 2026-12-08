@@ -64,11 +64,10 @@ XnsInjectScope(ClientPtr injector, ClientPtr target)
 }
 
 /* Extensions without a fixed major opcode that were reviewed for
-   confinement: XPrism's own (XPRISM-COLOR goes by window access,
-   XPRISM-SCENE is the window manager's only), and NV-GLX, which carries
+   confinement: NV-GLX, which carries
    NVIDIA's OpenGL. NV-CONTROL, which changes GPU settings, is not. */
 static const char *const reviewed_extensions[] = {
-    "XPRISM-COLOR", "XPRISM-SCENE", "NV-GLX",
+    "NV-GLX",
 };
 
 /* Extensions not reviewed (driver extensions, new ones) are hidden from

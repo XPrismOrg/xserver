@@ -56,8 +56,8 @@ What we ask of tests:
 - Tests that start a server expecting it to fail should disable core
   dumps (`RLIMIT_CORE` 0).
 
-CI runs the whole suite on Linux (with the built-in compositor off and
-on), FreeBSD and OpenBSD, and builds WX11 with `clippy` and `rustfmt`.
+CI runs the whole suite on Linux, builds and unit-tests on FreeBSD and
+OpenBSD, and checks WX11 with `clippy` and `rustfmt`.
 A pull request needs a green CI.
 
 ## Writing code

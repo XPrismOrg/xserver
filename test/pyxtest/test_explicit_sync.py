@@ -15,8 +15,8 @@ import ctypes
 import time
 
 import pytest
-from test_compositor import RED, Client, _near
 from xclient import X11Error
+from xwindows import RED, Client, _near
 
 DRM_CAP_SYNCOBJ_TIMELINE = 0x14
 PRESENT_CAPABILITY_SYNCOBJ = 16
@@ -97,14 +97,9 @@ RENDER_NODE = os.environ.get("XPRISM_RENDER_NODE") or _render_node()
 pytestmark = pytest.mark.skipif(RENDER_NODE is None, reason="no render node with timeline sync objects")
 
 
-@pytest.fixture(params=["off", "on"])
-def compositor(request):
-    return request.param
-
-
 @pytest.fixture
-def xserver_args(compositor):
-    return ["-br", "-compositor", compositor, "-glamor", "-dri", RENDER_NODE]
+def xserver_args():
+    return ["-br", "-glamor", "-dri", RENDER_NODE]
 
 
 class SyncClient(Client):

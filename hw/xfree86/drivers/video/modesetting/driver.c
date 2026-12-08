@@ -158,10 +158,6 @@ static const OptionInfoRec Options[] = {
     {OPTION_DOUBLE_SHADOW, "DoubleShadow", OPTV_BOOLEAN, {0}, FALSE},
     {OPTION_ATOMIC, "Atomic", OPTV_BOOLEAN, {0}, FALSE},
     {OPTION_VARIABLE_REFRESH, "VariableRefresh", OPTV_BOOLEAN, {0}, FALSE},
-    {OPTION_HDR, "HDR", OPTV_BOOLEAN, {0}, FALSE},
-    {OPTION_WIDE_GAMUT, "WideGamut", OPTV_BOOLEAN, {0}, FALSE},
-    {OPTION_EDR, "EDR", OPTV_BOOLEAN, {0}, FALSE},
-    {OPTION_EDR_MAX_HEADROOM, "EDRMaxHeadroom", OPTV_REAL, {0}, FALSE},
     {OPTION_USE_GAMMA_LUT, "UseGammaLUT", OPTV_BOOLEAN, {0}, FALSE},
     {OPTION_ASYNC_FLIP_SECONDARIES, "AsyncFlipSecondaries", OPTV_BOOLEAN, {0}, FALSE},
     {OPTION_TEARFREE, "TearFree", OPTV_BOOLEAN, {0}, FALSE},
@@ -1539,10 +1535,8 @@ PreInit(ScrnInfoPtr pScrn, int flags)
        XPrism had it on by default from 26.11.01 until on real hardware
        (AMD Renoir, amdgpu) Present flips with it showed an old or black
        frame for a moment, many times a minute during video: see
-       doc/troubleshooting.md. HDR is only sent in atomic commits, so
-       Option "HDR" turns it on as well. */
-    Bool atomic_default = xf86ReturnOptValBool(ms->drmmode.Options, OPTION_HDR, FALSE);
-    if (xf86ReturnOptValBool(ms->drmmode.Options, OPTION_ATOMIC, atomic_default)) {
+       doc/troubleshooting.md. */
+    if (xf86ReturnOptValBool(ms->drmmode.Options, OPTION_ATOMIC, FALSE)) {
         Bool asked = xf86IsOptionSet(ms->drmmode.Options, OPTION_ATOMIC);
 
         ret = drmSetClientCap(ms->fd, DRM_CLIENT_CAP_ATOMIC, 2);
@@ -2417,7 +2411,6 @@ LeaveVT(ScrnInfoPtr pScrn)
     xf86_hide_cursors(pScrn);
 
     pScrn->vtSema = FALSE;
-    drmmode_edr_suspend(pScrn, TRUE);
 
 #ifdef XF86_PDEV_SERVER_FD
     if (ms->pEnt->location.type == BUS_PLATFORM &&
@@ -2460,7 +2453,6 @@ EnterVT(ScrnInfoPtr pScrn)
         RRSetChanged(xf86ScrnToScreen(pScrn));
         xf86RandR12TellChanged(xf86ScrnToScreen(pScrn));
     }
-    drmmode_edr_suspend(pScrn, FALSE);
 
     return TRUE;
 }

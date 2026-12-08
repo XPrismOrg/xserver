@@ -1,3 +1,7 @@
+### xprism-xserver (next release)
+
+removed: the built-in compositor, with XPRISM-SCENE, XPRISM-COLOR, colour management, HDR, wide gamut and EDR. Use a compositing manager (picom, or your desktop's own). -compositor is ignored
+
 ### xprism-xserver 26.11.02
 
 GPUs the standard way: a GPU on amdgpu, i915, xe or nvidia gets modesetting, glamor and DRI3/Present, not a vendor X driver

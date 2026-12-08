@@ -271,8 +271,6 @@ UseMsg(void)
     ErrorF("-capmode off|audit|enforce  capability checks: none, log what\n"
            "                       would be denied, or deny (default)\n");
     ErrorF("c #                    key-click volume (0-100)\n");
-    ErrorF("-compositor on|off     built-in compositor (default set at build\n"
-           "                       time, normally on)\n");
     ErrorF("-cc int                default color visual class\n");
     ErrorF("-nocursor              disable the cursor\n");
     ErrorF("-core                  generate core dump on fatal error\n");
@@ -491,14 +489,11 @@ ProcessCommandLine(int argc, char *argv[])
                 UseMsg();
         }
         else if (strcmp(argv[i], "-compositor") == 0) {
+            /* still taken, so that session setups which pass it start */
             if (++i >= argc)
                 UseMsg();
-            else if (strcmp(argv[i], "on") == 0)
-                sceneCompositorEnabled = TRUE;
-            else if (strcmp(argv[i], "off") == 0)
-                sceneCompositorEnabled = FALSE;
             else
-                UseMsg();
+                ErrorF("Ignoring -compositor: XPrism no longer has a built-in compositor\n");
         }
         else if (strcmp(argv[i], "-c") == 0) {
             defaultKeyboardControl.click = 0;

@@ -24,7 +24,7 @@ affected server says `Atomic modesetting enabled`. The exact fault in
 the atomic page flip path is not found yet.
 
 **Fix:** releases after 26.11.02 use the legacy interface again unless
-`Option "Atomic" "true"` or `Option "HDR" "true"` is set, as upstream
+`Option "Atomic" "true"` is set, as upstream
 does. On 26.11.01 and 26.11.02, turn it off in the Device section:
 
 ```

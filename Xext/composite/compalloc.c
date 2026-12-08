@@ -351,16 +351,13 @@ compUnredirectWindow(ClientPtr pClient, WindowPtr pWin, int update)
 int
 compRedirectSubwindows(ClientPtr pClient, WindowPtr pWin, int update)
 {
-    /*
-     * A legacy compositor taking over a root window: the XPrism scene
-     * compositor steps aside instead of making this fail below.
-     */
+    /* XPrism: manual redirection of a root window's children is what a
+       compositing manager does, and shows it every window */
     if (update == CompositeRedirectManual && !pWin->parent &&
         pClient != serverClient) {
         int rc = XpCapCheck(pClient, XP_CAP_COMPOSITOR_LEGACY, pWin->drawable.id);
         if (rc != Success)
             return rc;
-        compSceneYield(pClient, pWin);
     }
 
     CompSubwindowsPtr csw = GetCompSubwindows(pWin);
@@ -459,7 +456,6 @@ compFreeClientSubwindows(WindowPtr pWin, XID id)
                 if (pWin->mapped)
                     (*pWin->drawable.pScreen->ClearToBackground) (pWin, 0, 0, 0,
                                                                   0, TRUE);
-                compSceneResume(pClient, pWin);
             }
 
             /*

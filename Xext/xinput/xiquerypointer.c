@@ -163,11 +163,8 @@ ProcXIQueryPointer(ClientPtr client)
 
     if (pSprite->hot.pScreen == pWin->drawable.pScreen) {
         reply.same_screen = xTrue;
-        double wx = pSprite->hot.x, wy = pSprite->hot.y;
-
-        WindowMapRootPoint(pWin, &wx, &wy);
-        reply.win_x = double_to_fp1616(wx - pWin->drawable.x);
-        reply.win_y = double_to_fp1616(wy - pWin->drawable.y);
+        reply.win_x = double_to_fp1616(pSprite->hot.x - pWin->drawable.x);
+        reply.win_y = double_to_fp1616(pSprite->hot.y - pWin->drawable.y);
         for (t = pSprite->win; t; t = t->parent)
             if (t->parent == pWin) {
                 reply.child = t->drawable.id;

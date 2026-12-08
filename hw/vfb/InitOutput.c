@@ -31,7 +31,6 @@ from The Open Group.
 #if defined(WIN32)
 #include <X11/Xwinsock.h>
 #endif
-#include <math.h>
 #include <stdio.h>
 #include <X11/X.h>
 #include <X11/Xproto.h>
@@ -78,8 +77,6 @@ from The Open Group.
 #include "miline.h"
 #include "glx_extinit.h"
 #include "randrstr.h"
-#include <X11/Xatom.h>
-#include "compositeext.h"
 
 #ifdef GLAMOR
 #include "glamor.h"
@@ -105,8 +102,6 @@ typedef struct {
     int x;
     int y;
     int numOutputs;
-    Bool colorSet;              /* -crtccolorspace, else the screen's */
-    CompositeColorSpaceRec color;
 } vfbCrtcInfo, *vfbCrtcInfoPtr;
 
 typedef struct {
@@ -123,9 +118,6 @@ typedef struct {
     Bool crtcSizeSet;           /* -crtcs N@WxH, else CRTCs match the screen */
     int originX, originY;       /* position in the combined (Xinerama) space */
     Bool originSet;             /* -origin, else right of the previous screen */
-    Bool colorSet;              /* -colorspace, else sRGB */
-    CompositeColorSpaceRec color;
-    double edr;                 /* -edr: EDR headroom of its CRTCs, 0: none */
     char *pfbMemory;
     XWDColor *pXWDCmap;
     XWDFileHeader *pXWDHeader;
@@ -332,82 +324,12 @@ ddxInputThreadInit(void)
 }
 #endif
 
-/* -colorspace PRIMARIES[,TRANSFER[,PEAK]] */
-static Bool
-vfbParseColorSpace(const char *arg, CompositeColorSpaceRec *cs)
-{
-    static const struct {
-        const char *name;
-        float xy[8];
-    } primaries[] = {
-        { "srgb", { 0.64, 0.33, 0.30, 0.60, 0.15, 0.06, 0.3127, 0.3290 } },
-        { "p3", { 0.680, 0.320, 0.265, 0.690, 0.150, 0.060, 0.3127, 0.3290 } },
-        { "bt2020", { 0.708, 0.292, 0.170, 0.797, 0.131, 0.046, 0.3127, 0.3290 } },
-    };
-    static const char *const transfers[] = { "srgb", "gamma22", "linear", "pq", "hlg" };
-    char buf[64], *t, *n, *end;
-    unsigned i;
-
-    if (strlen(arg) >= sizeof(buf))
-        return FALSE;
-    strcpy(buf, arg);
-    t = strchr(buf, ',');
-    if (t)
-        *t++ = '\0';
-    n = t ? strchr(t, ',') : NULL;
-    if (n)
-        *n++ = '\0';
-
-    memset(cs, 0, sizeof(*cs));
-    for (i = 0; i < (sizeof(primaries) / sizeof(primaries[0])); i++)
-        if (!strcmp(buf, primaries[i].name))
-            break;
-    if (i == (sizeof(primaries) / sizeof(primaries[0])))
-        return FALSE;
-    memcpy(cs->xy, primaries[i].xy, sizeof(cs->xy));
-
-    cs->transfer = 0;
-    if (t) {
-        for (i = 0; i < (sizeof(transfers) / sizeof(transfers[0])); i++)
-            if (!strcmp(t, transfers[i]))
-                break;
-        if (i == (sizeof(transfers) / sizeof(transfers[0])))
-            return FALSE;
-        cs->transfer = i;
-    }
-    if (cs->transfer >= 3) {    /* PQ, HLG: SDR white at 203 cd/m^2 (BT.2408) */
-        cs->refWhite = 203;
-        cs->minLum = 0.005;
-        cs->maxLum = 1000;
-        if (n) {
-            long peak = strtol(n, &end, 10);
-            if (*end || peak < 203 || peak > 10000)
-                return FALSE;
-            cs->maxLum = peak;
-        }
-    } else {
-        if (n)
-            return FALSE;
-        cs->refWhite = cs->maxLum = 80;
-        cs->minLum = 0.2;
-    }
-    return TRUE;
-}
-
 void
 ddxUseMsg(void)
 {
     ErrorF("-screen scrn WxHxD     set screen's width, height, depth\n");
     ErrorF("-origin X,Y            position of the last -screen in the Xinerama\n"
            "                       layout (default: right of the previous one)\n");
-    ErrorF("-colorspace P[,T[,N]]  colour space the last -screen's output shows:\n"
-           "                       primaries srgb, p3 or bt2020; transfer srgb,\n"
-           "                       gamma22, linear, pq or hlg; peak N cd/m^2\n"
-           "                       (pq, hlg)\n");
-    ErrorF("-edr H                 the last -screen's outputs can show H times\n"
-           "                       SDR white (extended dynamic range, EDR)\n");
-    ErrorF("-crtccolorspace C:P[,T[,N]] colour space CRTC C (from 0, after\n"
-           "                       -crtcs) of the last -screen shows, as -colorspace\n");
     ErrorF("-pixdepths list-of-int support given pixmap depths\n");
     ErrorF("+/-render		   turn on/off RENDER extension support"
            "(default on)\n");
@@ -500,42 +422,6 @@ ddxProcessArgument(int argc, char *argv[], int i)
                        argv[i + 1]);
         }
         currentScreen->originSet = TRUE;
-        return 2;
-    }
-
-    if (strcmp(argv[i], "-colorspace") == 0) {  /* -colorspace P[,T[,N]] */
-        CHECK_FOR_REQUIRED_ARGUMENTS(1);
-        if (!vfbParseColorSpace(argv[i + 1], &currentScreen->color)) {
-            UseMsg();
-            FatalError("Invalid -colorspace argument '%s'\n", argv[i + 1]);
-        }
-        currentScreen->colorSet = TRUE;
-        return 2;
-    }
-
-    if (strcmp(argv[i], "-edr") == 0) { /* -edr HEADROOM */
-        CHECK_FOR_REQUIRED_ARGUMENTS(1);
-        char *end;
-        double h = strtod(argv[i + 1], &end);
-        if (end == argv[i + 1] || *end || !(h >= 1) || h > 64) {
-            UseMsg();
-            FatalError("Invalid -edr argument '%s', expected 1 to 64\n", argv[i + 1]);
-        }
-        currentScreen->edr = h;
-        return 2;
-    }
-
-    if (strcmp(argv[i], "-crtccolorspace") == 0) {      /* -crtccolorspace C:P[,T[,N]] */
-        CHECK_FOR_REQUIRED_ARGUMENTS(1);
-        char *end;
-        long c = strtol(argv[i + 1], &end, 10);
-        if (end == argv[i + 1] || *end != ':' || c < 0 || c >= currentScreen->numCrtcs ||
-            !vfbParseColorSpace(end + 1, &currentScreen->crtcs[c].color)) {
-            UseMsg();
-            FatalError("Invalid -crtccolorspace argument '%s' (after -crtcs)\n",
-                       argv[i + 1]);
-        }
-        currentScreen->crtcs[c].colorSet = TRUE;
         return 2;
     }
 
@@ -755,7 +641,7 @@ vfbStoreColors(ColormapPtr pmap, int ndef, xColorItem * pdefs)
 /*
  * Flush the screen's changes out to the mmapped file. This is a screen
  * block handler: those run after all registered ones, some of which
- * still draw (the scene compositor composes held-back frames there).
+ * still draw (the software cursor, for one).
  * Where read() does not see a shared mapping's pages until msync
  * (OpenBSD), a frame drawn after the flush stayed invisible in the file
  * until something else happened.
@@ -1163,80 +1049,6 @@ vfbRRGetInfo(ScreenPtr pScreen, Rotation *rotations)
     return TRUE;
 }
 
-/*
- * XPrism: the COLORSPACE output property, as -colorspace takes it
- * ("p3", "bt2020,pq,1000"; empty: the screen's), changes what the
- * output's CRTC shows at run time, as plugging in another monitor would.
- */
-static Atom vfbColorSpaceAtom;
-
-/*
- * XPrism: EDR. There is no backlight: the EDR output property ("2.5";
- * empty or "1": none) is the most headroom, as the brightness the user
- * set would allow on a laptop, and EDR_BACKLIGHT (read only, in
- * thousandths) the factor the compositor asked the backlight to be
- * scaled by.
- */
-static Atom vfbEDRAtom, vfbEDRBacklightAtom;
-
-static void
-vfbEDRHeadroom(ScreenPtr pScreen, RRCrtcPtr crtc, double headroom)
-{
-    INT32 v = (INT32) lrint(headroom * 1000);
-
-    for (int i = 0; i < crtc->numOutputs; i++)
-        RRChangeOutputProperty(crtc->outputs[i], vfbEDRBacklightAtom, XA_INTEGER, 32,
-                               PropModeReplace, 1, &v, FALSE, FALSE);
-}
-
-static void
-vfbSetEDR(ScreenPtr pScreen, RRCrtcPtr crtc, double headroom)
-{
-    CompositeSetCrtcEDR(pScreen, crtc, headroom, vfbEDRHeadroom);
-}
-
-static Bool
-vfbRROutputSetProperty(ScreenPtr pScreen, RROutputPtr output, Atom property,
-                       RRPropertyValuePtr value)
-{
-    CompositeColorSpaceRec cs;
-    char spec[64];
-
-    if (property == vfbEDRBacklightAtom)
-        return FALSE;           /* the compositor's, not the clients' */
-    if (property == vfbEDRAtom) {
-        char buf[32], *end;
-        double h = 1;
-        if (value->type != XA_STRING || value->format != 8 ||
-            value->size >= (long) sizeof(buf) || output->numCrtcs != 1)
-            return FALSE;
-        memcpy(buf, value->data, value->size);
-        buf[value->size] = '\0';
-        if (buf[0]) {
-            h = strtod(buf, &end);
-            if (*end || !(h >= 1) || h > 64)
-                return FALSE;
-        }
-        vfbSetEDR(pScreen, output->crtcs[0], h);
-        return TRUE;
-    }
-    if (property != vfbColorSpaceAtom)
-        return TRUE;
-    if (value->type != XA_STRING || value->format != 8 ||
-        value->size >= (long) sizeof(spec) || output->numCrtcs != 1)
-        return FALSE;
-    memcpy(spec, value->data, value->size);
-    spec[value->size] = '\0';
-    if (!spec[0]) {
-        CompositeSetCrtcColorSpace(pScreen, output->crtcs[0], NULL);
-        return TRUE;
-    }
-    if (!vfbParseColorSpace(spec, &cs))
-        return FALSE;
-    CompositeSetCrtcColorSpace(pScreen, output->crtcs[0], &cs);
-    return TRUE;
-}
-
 static Bool
 vfbRandRInit(ScreenPtr pScreen)
 {
@@ -1257,10 +1069,7 @@ vfbRandRInit(ScreenPtr pScreen)
     pScrPriv->rrGetInfo = vfbRRGetInfo;
     pScrPriv->rrCrtcSet = vfbRRCrtcSet;
     pScrPriv->rrScreenSetSize = vfbRRScreenSetSize;
-    pScrPriv->rrOutputSetProperty = vfbRROutputSetProperty;
-    vfbColorSpaceAtom = MakeAtom("COLORSPACE", strlen("COLORSPACE"), TRUE);
-    vfbEDRAtom = MakeAtom("EDR", strlen("EDR"), TRUE);
-    vfbEDRBacklightAtom = MakeAtom("EDR_BACKLIGHT", strlen("EDR_BACKLIGHT"), TRUE);
+    pScrPriv->rrOutputSetProperty = NULL;
 #if RANDR_13_INTERFACE
     pScrPriv->rrOutputGetProperty = NULL;
 #endif
@@ -1278,8 +1087,6 @@ vfbRandRInit(ScreenPtr pScreen)
         crtc = RRCrtcCreate(pScreen, pvci);
         if (!crtc)
             return FALSE;
-        if (pvci->colorSet)
-            CompositeSetCrtcColorSpace(pScreen, crtc, &pvci->color);
 
         /* Set gamma to avoid xrandr complaints */
         RRCrtcGammaSetSize(crtc, 256);
@@ -1297,29 +1104,6 @@ vfbRandRInit(ScreenPtr pScreen)
             return FALSE;
         if (!RROutputSetPhysicalSize(output, mmWidth, mmHeight))
             return FALSE;
-        if (RRConfigureOutputProperty(output, vfbColorSpaceAtom, FALSE, FALSE, FALSE,
-                                      0, NULL) ||
-            RRChangeOutputProperty(output, vfbColorSpaceAtom, XA_STRING, 8,
-                                   PropModeReplace, 0, "", FALSE, FALSE))
-            return FALSE;
-        {
-            char edr[32] = "";
-            INT32 one = 1000;
-            if (pvfb->edr > 1)
-                snprintf(edr, sizeof(edr), "%g", pvfb->edr);
-            if (RRConfigureOutputProperty(output, vfbEDRAtom, FALSE, FALSE, FALSE,
-                                          0, NULL) ||
-                RRChangeOutputProperty(output, vfbEDRAtom, XA_STRING, 8,
-                                       PropModeReplace, strlen(edr), edr, FALSE, FALSE) ||
-                RRConfigureOutputProperty(output, vfbEDRBacklightAtom, FALSE, FALSE, TRUE,
-                                          0, NULL) ||
-                RRChangeOutputProperty(output, vfbEDRBacklightAtom, XA_INTEGER, 32,
-                                       PropModeReplace, 1, &one, FALSE, FALSE))
-                return FALSE;
-            if (pvfb->edr > 1)
-                vfbSetEDR(pScreen, crtc, pvfb->edr);
-        }
-
         /* Setup a Mode and notify only for CRTCs with Outputs */
         if (pvci->numOutputs > 0) {
             snprintf(name, sizeof(name), "%dx%d", pvci->width, pvci->height);
@@ -1417,7 +1201,6 @@ static bool vfbScreenInit(ScreenPtr pScreen, int argc, char **argv, void *closur
 
     pScreen->x = pvfb->originX;
     pScreen->y = pvfb->originY;
-    CompositeSetOutputColorSpace(pScreen, pvfb->colorSet ? &pvfb->color : NULL);
 
     if (Render) {
         fbPictureInit(pScreen, 0, 0);

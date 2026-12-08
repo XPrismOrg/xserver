@@ -34,7 +34,6 @@ void systemd_logind_release_fd(int major, int minor, int fd);
 int systemd_logind_controls_session(void);
 void systemd_logind_vtenter(void);
 void systemd_logind_drop_master(void);
-_X_EXPORT int systemd_logind_set_brightness(const char *backlight, unsigned value);
 #else
 #define systemd_logind_init()
 #define systemd_logind_fini()
@@ -43,7 +42,6 @@ _X_EXPORT int systemd_logind_set_brightness(const char *backlight, unsigned valu
 #define systemd_logind_controls_session() 0
 #define systemd_logind_vtenter()
 #define systemd_logind_drop_master()
-#define systemd_logind_set_brightness(backlight, value) -1
 #endif
 
 #endif

@@ -986,8 +986,8 @@ FreeWindowResources(WindowPtr pWin)
         RegionDestroy(wClipShape(pWin));
     if (wInputShape(pWin))
         RegionDestroy(wInputShape(pWin));
-    /* the window destroy hooks below may still paint the window (the
-       built-in compositor ends its redirection there): with no pixmaps */
+    /* the window destroy hooks below may still paint the window: leave
+       them no freed pixmaps */
     if (pWin->borderIsPixel == FALSE) {
         dixDestroyPixmap(pWin->border.pixmap, 0);
         pWin->borderIsPixel = TRUE;
@@ -3683,20 +3683,6 @@ WindowGetVisual(WindowPtr pWin)
         if (pScreen->visuals[i].vid == vid)
             return &pScreen->visuals[i];
     return 0;
-}
-
-WindowPointMapProcPtr WindowPointMapHook;
-
-void
-WindowMapRootPoint(WindowPtr pWin, double *x, double *y)
-{
-    WindowPtr top = pWin;
-
-    if (!WindowPointMapHook || !pWin->parent)
-        return;
-    while (top->parent->parent)
-        top = top->parent;
-    WindowPointMapHook(top, x, y);
 }
 
 /*

@@ -37,15 +37,8 @@ release of that month, with `.PP` added for patch releases (`26.11.01.01`).
 hardware (kmsgrab), not from the X server. glxgears renders on the AMD
 iGPU that drives the panel, vkcube on the NVIDIA GPU through PRIME, and
 foot is a Wayland application shown as an X window by
-[WX11](wx11/README.md). xfwm4 manages the windows; XPrism composites
-them.*
-
-![XPrism's built-in compositor: rounded corners and shadows on every window, and a translucent Wayland window with background blur over glxgears and vkcube](doc/screenshots/compositor.png)
-
-*The built-in compositor with a window manager that uses XPRISM-SCENE:
-rounded corners and shadows on every window, and a 78% opaque Wayland
-window (WX11) blurring what is behind it. No external compositor is
-running.*
+[WX11](wx11/README.md). xfwm4 manages the windows. (The picture was taken with 26.11, which
+still had a built-in compositor.)*
 
 ## Features
 
@@ -78,31 +71,10 @@ changes namespaces, permissions, connected applications and display
 settings while the server runs, in a window (`xprism-control-panel`) or a
 terminal (`xprismctl`), and can answer the permission prompts.
 
-### Server-side compositing
-
-By default the server composites windows itself (`-compositor off`
-disables it). ARGB windows and window opacity work without an external compositor, and
-fullscreen windows bypass composition. The window manager can set
-per-window opacity, transforms, rounded corners, shadows and background
-blur through the XPRISM-SCENE extension.
-External compositors such as picom still work. See
-[doc/compositor.md](doc/compositor.md) and
-[doc/xprism-scene-protocol.md](doc/xprism-scene-protocol.md).
-
-### Colour management and HDR
-
-Windows can declare their colour space
-([XPRISM-COLOR](doc/xprism-color-protocol.md)); the compositor converts
-them on the GPU and composes in linear light, for sRGB, wide-gamut and
-HDR (PQ, HLG) monitors, one space per monitor. Laptop panels get
-extended dynamic range (EDR): the backlight goes up for HDR content
-while SDR content stays as it was. See [doc/color.md](doc/color.md).
-
 ### Modern display handling
 
 Atomic modesetting is available (Option "Atomic"; off by default, see
-[doc/troubleshooting.md](doc/troubleshooting.md)), each output is composed at most
-once per refresh, and variable refresh rate (FreeSync) works.
+[doc/troubleshooting.md](doc/troubleshooting.md)), and variable refresh rate (FreeSync) works.
 
 ### GPUs, the standard way
 
@@ -241,22 +213,13 @@ sets them); Vulkan picks the GPU the same way:
 __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia glxinfo -B
 ```
 
-### Colour and compositor effects in Xvfb
-
-The virtual server has the same compositor, and can pretend to have an
-HDR monitor or an EDR panel:
-
-```sh
-./build/hw/vfb/Xvfb :5 -colorspace bt2020,pq,1000   # an HDR monitor
-./build/hw/vfb/Xvfb :5 -edr 4                       # a panel with 4x headroom
-```
 
 ## Status
 
 The current release is **26.11.02**.
 
 Every push is built and tested in CI. On Linux this is the full test
-suite, run with the built-in compositor on and off: XPrism's own tests,
+suite: XPrism's own tests,
 piglit, the X Test Suite, and display tests on a virtual KMS device. The
 BSDs run the Python test suite. Every security check has a test, which
 is shown to fail when the check is removed.
@@ -264,9 +227,7 @@ is shown to fail when the check is removed.
 The display paths have been tried on real hardware: a desktop with an
 AMD Renoir GPU and a FreeSync monitor, and a laptop with an AMD integrated GPU driving
 the panel and an NVIDIA GPU rendering through PRIME. Mode changes, VRR,
-VT switching, direct scanout of fullscreen windows, the compositor's
-effects, Wayland applications through WX11, EDR with the panel's
-backlight, and an Xfce desktop all worked; the results were checked
+VT switching, Wayland applications through WX11, and an Xfce desktop all worked; the results were checked
 against the kernel's own display state. The test suite
 also passes with glamor on both GPUs. NVIDIA's OpenGL over DRI3, with
 the frames read back pixel for pixel, works with drivers 595 and 620, as
@@ -276,9 +237,7 @@ X driver as the opt-in.
 
 Not yet done or not yet tested:
 
-- **Display:** HDR and wide-gamut output on a real monitor; scanout of
-  16-bit floating point framebuffers; direct scanout of a window that
-  covers only one of several monitors; GPU hotplug on real hardware.
+- **Display:** GPU hotplug on real hardware.
 - **WX11:** touch (no touchscreen to test with); zero-copy buffers with
   NVIDIA's modifiers (zero-copy works and is tested on AMD).
 - **Platform layer:** the session (libseat) and device (udev; `/dev` on
@@ -286,19 +245,14 @@ Not yet done or not yet tested:
   them yet; device hotplug on the BSDs and dropping privileges
   (Landlock, pledge) are not written.
 
-The protocols XPrism adds (X-NAMESPACE 1.2, XPRISM-SCENE 0.4,
-XPRISM-COLOR 0.3) may still change before they reach version 1.0, apart
-from X-NAMESPACE, whose changes keep compatibility.
+The protocol XPrism extends, X-NAMESPACE 1.2, may still change, and
+its changes keep compatibility.
 
 ## Documentation
 
 - [doc/capabilities.md](doc/capabilities.md): the capability model
 - [doc/Xnamespace.md](doc/Xnamespace.md): namespaces and their configuration
 - [doc/Xnamespace-protocol.md](doc/Xnamespace-protocol.md): the X-NAMESPACE extension
-- [doc/compositor.md](doc/compositor.md): the server-side compositor
-- [doc/color.md](doc/color.md): colour management, wide gamut and HDR
-- [doc/xprism-color-protocol.md](doc/xprism-color-protocol.md): the XPRISM-COLOR extension
-- [doc/xprism-scene-protocol.md](doc/xprism-scene-protocol.md): the XPRISM-SCENE extension
 - [doc/pal.md](doc/pal.md): the platform abstraction layer
 - [doc/troubleshooting.md](doc/troubleshooting.md): problems seen on real desktops and their fixes
 - [wx11/README.md](wx11/README.md): WX11, Wayland applications on XPrism
