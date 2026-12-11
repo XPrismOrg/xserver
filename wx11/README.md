@@ -72,7 +72,10 @@ wx11 --sandbox-per-app --sandbox-grant clipboard.read
   `_XKB_RULES_NAMES`) follows the X focus; pointer motion, enter and
   leave, buttons and the wheel go to the toplevel under the pointer. The X
   server has already decided who gets the input (including XPrism's
-  capability checks); WX11 only passes it on
+  capability checks). A touchscreen exposed through XInput 2.2 also
+  provides Wayland touch contacts, including simultaneous contacts and
+  surface-local positions. Clients that only bind the pointer keep X11's
+  touch-to-click emulation
 - popups (menus, tooltips) as override-redirect windows placed by their
   positioner; a grabbing popup gets the keyboard and an X pointer grab,
   and a click outside it closes it; popups are kept on the screen as far
@@ -132,7 +135,7 @@ Buffers:
 
 - explicit sync (`linux-drm-syncobj-v1`), `wp_presentation` feedback;
   dma-bufs under subsurfaces without a copy
-- touch, and one `wl_seat` per XPrism seat (XInput2)
+- one `wl_seat` per XPrism seat
 
 ## Tests
 
@@ -140,3 +143,9 @@ Buffers:
 `wx11-test-client` (in `src/bin/`) as the Wayland client. It is skipped
 unless `cargo build` has been run here (or `WX11_DIR` names the target
 directory).
+
+For `TestTouchscreen`, use `--server-type=xorg` with an XPrism build that
+includes the inputtest driver. Set `WX11_TOUCH_MODULE_PATH` to the
+comma-separated module directories for inputtest and a compatible dummy
+video driver. The tests start a separate Xorg server with a dummy screen
+and inject contacts through inputtest's socket.

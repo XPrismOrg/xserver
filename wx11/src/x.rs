@@ -8,6 +8,7 @@ use std::os::fd::{AsFd, OwnedFd};
 
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xfixes::{ConnectionExt as _, SelectionEventMask};
+use x11rb::protocol::xinput::{self, ConnectionExt as _, XIEventMask};
 use x11rb::protocol::xproto::{
     AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ColormapAlloc, ConfigureWindowAux,
     ConnectionExt, CreateGCAux, CreateWindowAux, EventMask, GrabMode, GrabStatus, ImageFormat,
@@ -37,6 +38,10 @@ pub enum Event {
     Leave(u32, u32),
     /// the pointer moved to x, y in the window
     Motion(u32, f64, f64, u32),
+    TouchDown(u32, u32, f64, f64, u32),
+    TouchMotion(u32, u32, f64, f64, u32),
+    TouchUp(u32, u32, u32),
+    TouchDevicesChanged,
     /// another X client owns CLIPBOARD now (None: nobody does)
     ClipboardOwner(Sel, Option<u32>),
     /// an X client asks for our CLIPBOARD (we own it for a Wayland client)
@@ -148,6 +153,7 @@ fn connect_path(
 }
 
 pub struct XSide {
+    touch: bool,
     conn: RustConnection,
     /// DRI3 1.2 and Present 1.2: dma-buf buffers become pixmaps, shown
     /// with PresentPixmap
@@ -322,7 +328,22 @@ impl XSide {
             }
         }
         let gpu = Self::has_dri3_present(&conn);
+        let touch = conn
+            .xinput_xi_query_version(2, 2)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .is_some_and(|version| (version.major_version, version.minor_version) >= (2, 2));
+        if touch && watch_clipboard {
+            let _ = conn.xinput_xi_select_events(
+                root,
+                &[xinput::EventMask {
+                    deviceid: xinput::Device::ALL.into(),
+                    mask: vec![XIEventMask::HIERARCHY],
+                }],
+            );
+        }
         Ok(XSide {
+            touch,
             gpu,
             conn,
             root,
@@ -859,6 +880,43 @@ impl XSide {
             | EventMask::EXPOSURE
             // _NET_WM_STATE
             | EventMask::PROPERTY_CHANGE
+    }
+
+    /// Selecting touch on a window suppresses X11's emulated button events.
+    pub fn select_touch(&self, window: u32, enabled: bool) {
+        if self.touch {
+            let mask = if enabled {
+                vec![XIEventMask::TOUCH_BEGIN | XIEventMask::TOUCH_UPDATE | XIEventMask::TOUCH_END]
+            } else {
+                Vec::new()
+            };
+            let _ = self.conn.xinput_xi_select_events(
+                window,
+                &[xinput::EventMask {
+                    deviceid: xinput::Device::ALL_MASTER.into(),
+                    mask,
+                }],
+            );
+        }
+    }
+
+    pub fn has_touchscreen(&self) -> bool {
+        self.touch
+            && self
+                .conn
+                .xinput_xi_query_device(xinput::Device::ALL)
+                .ok()
+                .and_then(|cookie| cookie.reply().ok())
+                .is_some_and(|reply| {
+                    reply.infos.iter().any(|device| {
+                        device.enabled
+                            && device.type_ == xinput::DeviceType::SLAVE_POINTER
+                            && device.classes.iter().any(|class| {
+                                matches!(&class.data, xinput::DeviceClassData::Touch(t)
+                                    if t.mode == xinput::TouchMode::DIRECT)
+                            })
+                    })
+                })
     }
 
     /// an override-redirect window at x, y on the root (a popup: the
@@ -1587,6 +1645,22 @@ impl XSide {
                 XEvent::KeyRelease(k) => {
                     out.push(Event::Key(k.event, k.detail as u32, false, k.time))
                 }
+                XEvent::XinputTouchBegin(t) => out.push(Event::TouchDown(
+                    t.event,
+                    t.detail,
+                    f64::from(t.event_x) / 65536.0,
+                    f64::from(t.event_y) / 65536.0,
+                    t.time,
+                )),
+                XEvent::XinputTouchUpdate(t) => out.push(Event::TouchMotion(
+                    t.event,
+                    t.detail,
+                    f64::from(t.event_x) / 65536.0,
+                    f64::from(t.event_y) / 65536.0,
+                    t.time,
+                )),
+                XEvent::XinputTouchEnd(t) => out.push(Event::TouchUp(t.event, t.detail, t.time)),
+                XEvent::XinputHierarchy(_) => out.push(Event::TouchDevicesChanged),
                 XEvent::ButtonPress(b) => out.push(Event::Button(
                     b.event,
                     b.detail,

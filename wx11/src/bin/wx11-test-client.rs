@@ -64,7 +64,7 @@ use std::os::fd::AsFd;
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
     wl_data_source, wl_keyboard, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm,
-    wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
+    wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface, wl_touch,
 };
 use wayland_client::{
     delegate_noop, event_created_child, Connection, Dispatch, QueueHandle, WEnum,
@@ -112,6 +112,8 @@ struct App {
     shm: Option<wl_shm::WlShm>,
     wm_base: Option<xdg_wm_base::XdgWmBase>,
     seat: Option<wl_seat::WlSeat>,
+    want_touch: bool,
+    touch: Option<wl_touch::WlTouch>,
     surface: Option<wl_surface::WlSurface>,
     xdg_surface: Option<xdg_surface::XdgSurface>,
     size: (i32, i32),
@@ -744,7 +746,7 @@ impl Dispatch<xdg_popup::XdgPopup, ()> for App {
 
 impl Dispatch<wl_seat::WlSeat, ()> for App {
     fn event(
-        _: &mut App,
+        app: &mut App,
         seat: &wl_seat::WlSeat,
         event: wl_seat::Event,
         _: &(),
@@ -761,6 +763,50 @@ impl Dispatch<wl_seat::WlSeat, ()> for App {
             if caps.contains(wl_seat::Capability::Pointer) {
                 seat.get_pointer(qh, ());
             }
+            if app.want_touch {
+                if caps.contains(wl_seat::Capability::Touch) {
+                    if app.touch.is_none() {
+                        app.touch = Some(seat.get_touch(qh, ()));
+                        say("touch ready".into());
+                    }
+                } else if let Some(touch) = app.touch.take() {
+                    touch.release();
+                    say("touch unavailable".into());
+                }
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_touch::WlTouch, ()> for App {
+    fn event(
+        app: &mut App,
+        _: &wl_touch::WlTouch,
+        event: wl_touch::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        match event {
+            wl_touch::Event::Down {
+                surface, id, x, y, ..
+            } => {
+                let target = if app.sub.as_ref().is_some_and(|(s, _)| *s == surface) {
+                    "subsurface"
+                } else if app.is_popup(&surface) {
+                    "popup"
+                } else {
+                    "toplevel"
+                };
+                say(format!("touch down {id} {target} {x:.0} {y:.0}"));
+            }
+            wl_touch::Event::Motion { id, x, y, .. } => {
+                say(format!("touch motion {id} {x:.0} {y:.0}"))
+            }
+            wl_touch::Event::Up { id, .. } => say(format!("touch up {id}")),
+            wl_touch::Event::Frame => say("touch frame".into()),
+            wl_touch::Event::Cancel => say("touch cancel".into()),
+            _ => {}
         }
     }
 }
@@ -1332,6 +1378,7 @@ fn main() {
     let mut fullscreen = false;
     let mut minimize = false;
     let mut sub_spec = None;
+    let mut touch = false;
     let mut dmabuf = None;
     let mut frames = 0;
     let mut args = std::env::args().skip(1).peekable();
@@ -1352,6 +1399,7 @@ fn main() {
             "--dmabuf-bad",
             "--sub-desync",
             "--sub-no-input",
+            "--touch",
         ]
         .contains(&a.as_str())
         {
@@ -1361,6 +1409,7 @@ fn main() {
         };
         match a.as_str() {
             "--title" => title = v,
+            "--touch" => touch = true,
             "--app-id" => app_id = v,
             "--color" => color = u32::from_str_radix(&v, 16).expect("--color RRGGBB"),
             "--size" => {
@@ -1515,6 +1564,8 @@ fn main() {
         shm: None,
         wm_base: None,
         seat: None,
+        want_touch: touch,
+        touch: None,
         surface: None,
         xdg_surface: None,
         size,
