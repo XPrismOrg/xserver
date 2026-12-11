@@ -1,3 +1,10 @@
+### xprism-xserver 26.12.02
+
+touch: add subtle contact rings, fading trails and press-and-hold feedback on composited desktops
+touch: hide the cursor during touchscreen input and restore it on mouse input
+touch: pointer-only clients can tap to click, drag with one finger or hold and release to right-click
+wx11: forward simultaneous XInput contacts to the Wayland surfaces receiving them
+
 ### xprism-xserver 26.12.01.01
 
 glamor: handle linear buffers shared with NVIDIA during Reverse PRIME by falling back to direct EGL import and texture storage
