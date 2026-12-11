@@ -26,7 +26,7 @@ adds the features below. [CHANGES-FROM-XORG.md](CHANGES-FROM-XORG.md)
 lists every difference from the X.Org Server, including what was
 removed.
 
-The current version is **26.12.01.01**. Versions are `YY.MM.NN`, the NNth
+The current version is **26.12.02**. Versions are `YY.MM.NN`, the NNth
 release of that month, with `.PP` added for patch releases (`26.11.01.01`).
 
 ## Screenshots
@@ -197,7 +197,7 @@ __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia glxinfo -B
 
 ## Status
 
-The current version is **26.12.01.01**.
+The current version is **26.12.02**.
 
 Every push is built and tested in CI. On Linux this is the full test
 suite: XPrism's own tests,

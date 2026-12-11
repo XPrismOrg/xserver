@@ -9,7 +9,7 @@
 
 pkgbase="xprism-xserver"
 pkgname=("${pkgbase}"{,-bootstrap,-common,-devel,-xephyr,-xvfb})
-pkgver=26.12.01.01 # set by pkgver() from meson.build
+pkgver=26.12.02 # set by pkgver() from meson.build
 pkgrel=1
 arch=('aarch64' 'x86_64')
 url="https://github.com/XPrismOrg/xserver"
