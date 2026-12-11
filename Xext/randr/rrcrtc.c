@@ -600,9 +600,14 @@ fail: /* If flipping funcs fail, just fall back to unsynchronized */
         ErrorF("randr: failed to set shadow secondary pixmap\n");
         return FALSE;
     }
+    if (!primary->StartPixmapTracking(mrootdraw, spix_front, x, y, 0, 0,
+                                      rotation)) {
+        pSecondaryScrPriv->rrCrtcSetScanoutPixmap(crtc, NULL);
+        rrDestroySharedPixmap(crtc, spix_front);
+        ErrorF("randr: failed to track the primary framebuffer\n");
+        return FALSE;
+    }
     crtc->scanout_pixmap = spix_front;
-
-    primary->StartPixmapTracking(mrootdraw, spix_front, x, y, 0, 0, rotation);
 
     return TRUE;
 }
@@ -805,9 +810,10 @@ RRCrtcSet(RRCrtcPtr crtc,
 
             if (pScreen->current_primary) {
                 Bool sync = rrGetPixmapSharingSyncProp(numOutputs, outputs);
-                ret = rrSetupPixmapSharing(crtc, width, height,
-                                           x, y, rotation, sync,
-                                           numOutputs, outputs);
+                if (!rrSetupPixmapSharing(crtc, width, height,
+                                          x, y, rotation, sync,
+                                          numOutputs, outputs))
+                    return FALSE;
             }
         }
         if (pScrPriv->rrCrtcSet) {

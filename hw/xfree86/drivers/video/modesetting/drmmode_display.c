@@ -2259,9 +2259,11 @@ drmmode_set_target_scanout_pixmap_gpu(xf86CrtcPtr crtc, PixmapPtr ppix,
         screen->width = screenpix->drawable.width = total_width;
         screen->height = screenpix->drawable.height = max_height;
     }
+    if (!PixmapStartDirtyTracking(&ppix->drawable, screenpix,
+                                  0, 0, this_x, 0, RR_Rotate_0))
+        return FALSE;
+
     drmmode_crtc->prime_pixmap_x = this_x;
-    PixmapStartDirtyTracking(&ppix->drawable, screenpix, 0, 0, this_x, 0,
-                             RR_Rotate_0);
     *target = ppix;
     return TRUE;
 }
