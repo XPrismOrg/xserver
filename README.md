@@ -74,6 +74,7 @@ terminal (`xprismctl`), and can answer the permission prompts.
 
 Atomic modesetting is available (Option "Atomic"; off by default, see
 [doc/troubleshooting.md](doc/troubleshooting.md)), and variable refresh rate (FreeSync) works.
+Use `-dpi auto` to publish each output's physical DPI through RandR.
 
 ### GPUs, the standard way
 
@@ -99,6 +100,13 @@ application gets an X connection of its own, so XPrism's permissions
 apply to it like to any X client, and sandboxed ones (via
 `wp_security_context_v1`) land in a namespace.
 
+### Touchscreens
+
+XPrism handles multiple simultaneous touches in X11. Composited desktops
+show faint contact indicators, trails, and hold feedback. Pointer-only
+windows support tap, drag, and right-click on release after a stationary
+hold. WX11 forwards multitouch to Wayland applications.
+
 ### Platform abstraction layer
 
 Operating-system specific code, such as peer credentials, process
@@ -110,7 +118,8 @@ backend per OS. See [doc/pal.md](doc/pal.md).
 | Platform | Status |
 |---|---|
 | Linux | Full test suite in CI, tested on real hardware |
-| FreeBSD, OpenBSD, NetBSD, DragonFly BSD | Built and tested in CI (the Python test suite on Xvfb) |
+| FreeBSD, NetBSD, DragonFly BSD | Xorg and Xvfb build in CI. CI runs native unit tests and the Python protocol tests on Xvfb. |
+| OpenBSD | Xvfb builds in CI and runs the Python protocol tests. |
 
 macOS and Windows, which XLibre supports, are not supported.
 
@@ -205,7 +214,7 @@ Every push is built and tested in CI. On Linux this is the full test
 suite: XPrism's own tests,
 piglit, the X Test Suite, and display tests on a virtual KMS device. The unit and protocol tests also run under
 AddressSanitizer and UndefinedBehaviorSanitizer. The
-BSDs run the Python test suite. Every security check has a test, which
+BSD jobs run the protocol tests on Xvfb. Every security check has a test, which
 is shown to fail when the check is removed.
 
 The display paths have been tried on real hardware: a desktop with an
@@ -222,8 +231,8 @@ X driver as the opt-in.
 Not yet done or not yet tested:
 
 - **Display:** GPU hotplug on real hardware.
-- **WX11:** touch (no touchscreen to test with); zero-copy buffers with
-  NVIDIA's modifiers (zero-copy works and is tested on AMD).
+- **WX11:** zero-copy buffers with NVIDIA's modifiers (zero-copy works and
+  is tested on AMD).
 - **Platform layer:** the session (libseat) and device (udev; `/dev` on
   the BSDs) modules are written and tested, but the server does not use
   them yet; device hotplug on the BSDs and dropping privileges
