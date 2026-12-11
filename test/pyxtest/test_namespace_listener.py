@@ -18,6 +18,7 @@ SANDBOX_COOKIE = bytes.fromhex("22222222222222222222222222222222")
 
 XNS = "X-NAMESPACE"
 X_XNS_DELETE_NAMESPACE = 3
+X_XNS_QUERY_NAMESPACE = 4
 X_XNS_GET_CLIENT_NAMESPACE = 9
 X_XNS_ADD_LISTENER = 10
 X_XNS_REMOVE_LISTENER = 11
@@ -83,6 +84,39 @@ def _manager(xserver):
     ext = conn.query_extension(XNS)
     assert ext, "X-NAMESPACE not available to the root namespace"
     return conn, ext.opcode
+
+
+class TestNamespaceConfig:
+    @pytest.fixture
+    def xserver_args(self, tmp_path):
+        conf = tmp_path / "ns.conf"
+        conf.write_bytes(b"".join((
+            b"#" + b" " * 1022 + b"namespace ignored-comment\r\n",
+            b"namespace\t sandbox\r\n",
+            b"auth\t" + COOKIE_PROTO + b"\t\t" + SANDBOX_COOKIE.hex().encode() + b"\r\n",
+            b"namespace root\r\n",
+            b"auth " + COOKIE_PROTO + b" " + ROOT_COOKIE.hex().encode() + b"\r\n",
+            b"auth " + COOKIE_PROTO + b" 123\n",
+        )))
+        return ["-namespace", str(conf)]
+
+    def test_config_whitespace_and_complete_hex_bytes(self, xserver):
+        manager, opcode = _manager(xserver)
+        sandbox = RawX11Connection(xserver.display_num, auth=(COOKIE_PROTO, SANDBOX_COOKIE))
+        assert _client_namespace(manager, opcode, sandbox) == "sandbox"
+
+        def query_namespace(name):
+            padded = _pad(name)
+            manager.send_request(struct.pack("<BBHHH", opcode, X_XNS_QUERY_NAMESPACE,
+                                             2 + len(padded) // 4, len(name), 0) + padded)
+            return _reply(manager)
+
+        root = query_namespace(b"root")
+        assert not isinstance(root, X11Error)
+        assert struct.unpack_from("<I", root.data, 20)[0] == 1
+        assert isinstance(query_namespace(b"ignored-comment"), X11Error)
+        sandbox.close()
+        manager.close()
 
 
 NO_CEILING = 0xFFFFFFFF
