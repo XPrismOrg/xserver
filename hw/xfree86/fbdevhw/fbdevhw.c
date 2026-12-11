@@ -423,7 +423,7 @@ fbdev_open(int scrnIndex, const char *dev, char **namep)
     fd = fbdev_open_device(scrnIndex, dev, namep);
 
     /* last tries, framebuffers 0 through 31 */
-    char devbuf[] = "/dev/fbxx";
+    char devbuf[32];
     for (int i = 0; i <= 31 && fd == -1; i++) {
         snprintf(devbuf, sizeof(devbuf),
                  "/dev/fb%d", i);
