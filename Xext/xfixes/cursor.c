@@ -53,6 +53,7 @@
 #include "dix/rpcbuf_priv.h"
 #include "dix/screen_hooks_priv.h"
 #include "dix/screenint_priv.h"
+#include "dix/touchfeedback.h"
 #include "include/list.h"
 #include "Xext/xinput/xibarriers.h"
 
@@ -124,6 +125,7 @@ typedef struct _CursorHideCountRec {
 
 /* The cursor doesn't show up until the first XDefineCursor() */
 Bool CursorVisible = FALSE;
+static Bool touch_cursor_hidden[MAXDEVICES];
 Bool EnableCursor = TRUE;
 
 static CursorPtr
@@ -155,7 +157,8 @@ CursorDisplayCursor(DeviceIntPtr pDev, ScreenPtr pScreen, CursorPtr pCursor)
 
     CursorVisible = CursorVisible && EnableCursor;
 
-    if (pScreen->xfixes.pCursorHideCounts != NULL || !CursorVisible) {
+    if (pScreen->xfixes.pCursorHideCounts != NULL || !CursorVisible ||
+        (pDev && touch_cursor_hidden[pDev->id])) {
         ret = (*pScreen->DisplayCursor) (pDev, pScreen, NullCursor);
     }
     else {
@@ -887,6 +890,7 @@ ProcXFixesDestroyPointerBarrier(ClientPtr client)
 Bool
 XFixesCursorInit(void)
 {
+    memset(touch_cursor_hidden, 0, sizeof(touch_cursor_hidden));
     if (party_like_its_1989)
         CursorVisible = EnableCursor;
     else
@@ -908,4 +912,13 @@ XFixesCursorInit(void)
                                              "XFixesCursorWindow");
 
     return CursorClientType && CursorHideCountType && CursorWindowType;
+}
+
+void
+XFixesSetTouchCursorHidden(DeviceIntPtr dev, ScreenPtr screen, Bool hidden)
+{
+    if (!screen->xfixes.DisplayCursor || touch_cursor_hidden[dev->id] == hidden)
+        return;
+    touch_cursor_hidden[dev->id] = hidden;
+    CursorDisplayCursor(dev, screen, CursorForDevice(dev));
 }

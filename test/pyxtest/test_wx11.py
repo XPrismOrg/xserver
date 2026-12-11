@@ -419,7 +419,8 @@ Section "ServerLayout"
     InputDevice "Test Touchscreen" "SendCoreEvents"
 EndSection
 ''')
-        return ["-config", str(conf), "-configdir", "/dev/null", "-seat", "wx11-test"]
+        return ["-config", str(conf), "-configdir", "/dev/null", "-seat", "wx11-test",
+                "-logverbose", "5"]
 
     @pytest.fixture
     def touchscreen(self, xserver, touch_socket):
@@ -476,12 +477,80 @@ EndSection
     def test_pointer_only_client_receives_touch_as_a_click(self, xserver, client, touch):
         c, _ = _shown(xserver, client, "pointer target")
         touch(18, 42, 18, 16)
-        c.wait_for("button 0x110 pressed")
+        assert not any(line.startswith("button ") for line in c.heard(timeout=0.1))
         touch(20, 42, 18, 16)
+        c.wait_for("button 0x110 pressed")
         c.wait_for("button 0x110 released")
+
+    def test_press_and_hold_right_clicks_on_release(self, xserver, client, touch):
+        c, _ = _shown(xserver, client, "hold target")
+        touch(18, 42, 18, 16)
+        time.sleep(0.8)
+        assert not any(line.startswith("button ") for line in c.heard(timeout=0.05))
+        touch(20, 42, 18, 16)
+        c.wait_for("button 0x111 pressed")
+        c.wait_for("button 0x111 released")
+        assert not any(line.startswith("button 0x110 ") for line in c.heard(timeout=0.1))
+
+    def test_moving_a_finger_starts_a_left_drag(self, xserver, client, touch):
+        c, _ = _shown(xserver, client, "drag target")
+        touch(18, 42, 18, 16)
+        touch(19, 42, 38, 16)
+        c.wait_for("button 0x110 pressed")
+        touch(19, 42, 42, 20)
+        c.wait_for("motion 42 20")
+        touch(20, 42, 42, 20)
+        c.wait_for("button 0x110 released")
+
+    def test_touch_feedback_is_translucent_and_passes_through_touch(self, xserver, client, touch):
+        c, window = _shown(xserver, client, "feedback target", "--touch")
+        _move(xserver, window, 100, 110)
+        conn = RawX11Connection(xserver.display_num)
+        owner = conn.create_window()
+        selection = conn.intern_atom("_NET_WM_CM_S0")
+        conn.send_request(struct.pack("<BxHIII", 22, 4, owner, selection, 0))
+        owner_reply = _reply(conn, conn.send_request(struct.pack("<BxHI", 23, 2, selection)))
+        assert struct.unpack_from("<I", owner_reply.data, 8)[0] == owner
+        composite = conn.query_extension("Composite").opcode
+        _reply(conn, conn.send_request(struct.pack("<BBHII", composite, 0, 3, 0, 4)))
+        conn.send_request(struct.pack("<BBHIB3x", composite, 2, 3, conn.root_window, 1))
+        before = set(_children(conn))
+
+        touch(18, 42, 118, 126)
+        c.wait_for("touch down 0 toplevel 18 16")
+        overlay, = set(_children(conn)) - before
+        time.sleep(0.15)
+
+        def alpha_at(x, y):
+            pixel = _reply(conn, conn.send_request(struct.pack(
+                "<BBHIhhHHI", X_GET_IMAGE, Z_PIXMAP, 5, overlay, x, y, 1, 1, 0xFFFFFFFF)))
+            return struct.unpack_from("<I", pixel.data, 32)[0] >> 24
+
+        assert 10 < alpha_at(96, 96) < 110, "contact indicator should be translucent"
+        assert 0 < alpha_at(96, 68) < 110, "hold ring should already be filling"
+        assert alpha_at(96, 124) == 0, "hold ring should still be incomplete"
+
+        touch(19, 42, 150, 135)
+        c.wait_for("touch motion 0 50 25")
+        end = time.monotonic() + 0.12
+        while (trail_alpha := alpha_at(64, 87)) == 0 and time.monotonic() < end:
+            time.sleep(0.01)
+        assert 0 < trail_alpha < 70, "the old contact position should leave a faint trail"
+
+        touch(18, 17, 126, 130)
+        c.wait_for("touch down 1 toplevel 26 20")
+        assert len(set(_children(conn)) - before) == 2
+        touch(20, 42, 150, 135)
+        touch(20, 17, 126, 130)
+        end = time.monotonic() + 2
+        while set(_children(conn)) != before and time.monotonic() < end:
+            time.sleep(0.05)
+        assert set(_children(conn)) == before
 
     def test_device_can_be_disabled_and_enabled(self, xserver, client, touchscreen):
         c, _ = _shown(xserver, client, "touch capability", "--touch")
+        pointer, window = _shown(xserver, client, "cancelled press target")
+        _move(xserver, window, 100, 0)
         c.wait_for("touch ready")
         conn = RawX11Connection(xserver.display_num)
         opcode = conn.query_extension(Extension.XI).opcode
@@ -508,8 +577,11 @@ EndSection
                 opcode, device, enabled, integer, format=8, data=bytes([on])))
             _reply(conn, conn.send_request(struct.pack("<BxH", X_GET_INPUT_FOCUS, 1)))
 
-        set_enabled(False)
-        c.wait_for("touch unavailable")
+        with touchscreen() as touch:
+            touch(18, 123, 118, 16)
+            set_enabled(False)
+            c.wait_for("touch unavailable")
+            assert not any(line.startswith("button ") for line in pointer.heard(timeout=0.1))
         set_enabled(True)
         c.wait_for("touch ready")
         with touchscreen() as touch:

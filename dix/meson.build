@@ -42,6 +42,7 @@ srcs_dix = [
     'swapreq.c',
     'tables.c',
     'touch.c',
+    'touchfeedback.c',
     'window.c',
 ]
 

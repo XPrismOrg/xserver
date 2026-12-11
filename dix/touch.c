@@ -319,6 +319,8 @@ TouchBeginTouch(DeviceIntPtr dev, int sourceid, uint32_t touchid,
             ti->client_id = touchid;
             ti->sourceid = sourceid;
             ti->emulate_pointer = emulate_pointer;
+            ti->pointer_deferred = FALSE;
+            ti->pointer_hold = FALSE;
             return ti;
         }
     }
@@ -1011,7 +1013,7 @@ TouchEndPhysicallyActiveTouches(DeviceIntPtr dev)
 
         if (ddxti->active) {
             int nevents = GetTouchEvents(eventlist, dev, ddxti->ddx_id,
-                                         XI_TouchEnd, 0, NULL);
+                                         XI_TouchEnd, TOUCH_DEVICE_DISABLED, NULL);
 
             for (int j = 0; j < nevents; j++)
                 mieqProcessDeviceEvent(dev, eventlist + j, NULL);

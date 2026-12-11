@@ -99,6 +99,7 @@ OR PERFORMANCE OF THIS SOFTWARE.
 #include "dix/dix_priv.h"
 #include "dix/input_priv.h"
 #include "dix/settings_priv.h"
+#include "dix/touchfeedback.h"
 #include "dix/screensaver_priv.h"
 #include "include/misc.h"
 #include "miext/extinit_priv.h"
@@ -273,6 +274,8 @@ UseMsg(void)
     ErrorF("c #                    key-click volume (0-100)\n");
     ErrorF("-cc int                default color visual class\n");
     ErrorF("-nocursor              disable the cursor\n");
+    ErrorF("-notouchfeedback       disable touchscreen feedback and cursor hiding\n");
+    ErrorF("-notouchhold           disable press-and-hold right-click emulation\n");
     ErrorF("-core                  generate core dump on fatal error\n");
     ErrorF("-displayfd fd          file descriptor to write display number to when ready to connect\n");
     ErrorF("-dpi int               screen resolution in dots per inch\n");
@@ -516,6 +519,12 @@ ProcessCommandLine(int argc, char *argv[])
         }
         else if (strcmp(argv[i], "-nocursor") == 0) {
             EnableCursor = FALSE;
+        }
+        else if (strcmp(argv[i], "-notouchfeedback") == 0) {
+            touchFeedbackEnabled = FALSE;
+        }
+        else if (strcmp(argv[i], "-notouchhold") == 0) {
+            touchHoldEnabled = FALSE;
         }
         else if (strcmp(argv[i], "-dpi") == 0) {
             if (++i < argc)

@@ -316,6 +316,10 @@ typedef struct _TouchPointInfo {
     DeviceEvent *history;       /* History of events on this touchpoint */
     size_t history_elements;    /* Number of current elements in history */
     size_t history_size;        /* Size of history in elements */
+    Bool pointer_deferred;
+    Bool pointer_hold;
+    int pointer_start_x, pointer_start_y;
+    CARD32 pointer_start_time;
 } TouchPointInfoRec;
 
 typedef struct _TouchClassRec {

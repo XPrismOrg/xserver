@@ -226,6 +226,12 @@ MB.
 .B \-nocursor
 disable the display of the pointer cursor.
 .TP 8
+.B \-notouchfeedback
+disable the touchscreen indicators, trails and automatic cursor hiding.
+.TP 8
+.B \-notouchhold
+disable press-and-hold right-click emulation for touchscreen input.
+.TP 8
 .B \-nolisten \fItrans-type\fP
 disables a transport type.  For example, TCP/IP connections can be disabled
 with

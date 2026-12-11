@@ -106,6 +106,7 @@ SOFTWARE.
 #define TOUCH_REPLAYING         (1 << 4)        /* event is being replayed */
 #define TOUCH_POINTER_EMULATED  (1 << 5)        /* touch event may be pointer emulated */
 #define TOUCH_END               (1 << 6)        /* really end this touch now */
+#define TOUCH_DEVICE_DISABLED   (1 << 7)        /* device ended the contact */
 
 /* GetGestureEvent flags */
 #define GESTURE_CANCELLED       (1 << 0)
