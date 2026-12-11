@@ -62,7 +62,7 @@ static struct Xnamespace* select_ns(const char* name)
                  'a' <= (c) && (c) <= 'f' ? (c) - 'a' + 10 : \
                  'A' <= (c) && (c) <= 'F' ? (c) - 'A' + 10 : -1)
 
-// warning: no error checking, no buffer clearing
+/* The caller has checked that the input contains complete bytes. */
 static int hex2bin(const char *in, char *out)
 {
     while (in[0] && in[1]) {
@@ -84,27 +84,24 @@ static int hex2bin(const char *in, char *out)
 */
 static void parseLine(char *line, struct Xnamespace **walk_ns)
 {
-    // trim newline and comments
-    char *c1 = strchr(line, '\n');
-    if (c1 != NULL)
-        *c1 = 0;
-    c1 = strchr(line, '#');
-    if (c1 != NULL)
-        *c1 = 0;
+    static const char separators[] = " \t\r\n";
+    char *comment = strchr(line, '#');
+    if (comment)
+        *comment = '\0';
 
     /* get the first token */
-    char *token = strtok(line, " \t");
+    char *token = strtok(line, separators);
 
     if (token == NULL)
         return;
 
-    /* if no "namespace" statement hasn't been issued yet, use root NS */
+    /* Directives before the first namespace apply to the root namespace. */
     struct Xnamespace * curr = (*walk_ns ? *walk_ns : &ns_root);
 
     if ((strcmp(token, "namespace") == 0) ||
         (strcmp(token, "container") == 0)) /* "container" is deprecated ! */
     {
-        if ((token = strtok(NULL, " ")) == NULL)
+        if ((token = strtok(NULL, separators)) == NULL)
         {
             XNS_LOG("namespace missing id\n");
             return;
@@ -116,16 +113,22 @@ static void parseLine(char *line, struct Xnamespace **walk_ns)
 
     if (strcmp(token, "auth") == 0)
     {
-        char *proto = strtok(NULL, " \t");
+        char *proto = strtok(NULL, separators);
         if (proto == NULL)
             return;
 
-        char *hex = strtok(NULL, " ");
+        char *hex = strtok(NULL, separators);
         if (hex == NULL)
             return;
 
-        size_t binlen = strlen(hex) / 2;
-        char *bin = calloc(1, binlen ? binlen : 1);
+        size_t hexlen = strlen(hex);
+        if (hexlen % 2) {
+            XNS_LOG("invalid hex auth data, ignoring\n");
+            return;
+        }
+
+        size_t binlen = hexlen / 2;
+        char *bin = malloc(binlen);
         if (bin == NULL)
             FatalError("Xnamespace: failed allocating token\n");
 
@@ -145,7 +148,7 @@ static void parseLine(char *line, struct Xnamespace **walk_ns)
 
     if (strcmp(token, "allow") == 0)
     {
-        while ((token = strtok(NULL, " \t")) != NULL)
+        while ((token = strtok(NULL, separators)) != NULL)
         {
             if (strcmp(token, "mouse-motion") == 0)
                 curr->allowMouseMotion = TRUE;
@@ -172,8 +175,8 @@ static void parseLine(char *line, struct Xnamespace **walk_ns)
     /* "inject-into editor": scoped automation (doc/capabilities.md) */
     if (strcmp(token, "inject-into") == 0)
     {
-        token = strtok(NULL, " \t");
-        if (!token || strtok(NULL, " \t"))
+        token = strtok(NULL, separators);
+        if (!token || strtok(NULL, separators))
             XNS_LOG("inject-into takes one namespace name\n");
         else {
             free(curr->injectInto);
@@ -186,9 +189,9 @@ static void parseLine(char *line, struct Xnamespace **walk_ns)
        (classify.c) */
     if (strcmp(token, "classify") == 0)
     {
-        char *engine = strtok(NULL, " \t");
-        char *app = engine ? strtok(NULL, " \t") : NULL;
-        if (!engine || (app && strtok(NULL, " \t")))
+        char *engine = strtok(NULL, separators);
+        char *app = engine ? strtok(NULL, separators) : NULL;
+        if (!engine || (app && strtok(NULL, separators)))
             XNS_LOG("classify takes an engine and maybe an application id\n");
         else if (curr == &ns_root || curr->superPower)
             XNS_LOG("classify: namespace \"%s\" confines nothing\n", curr->name);
@@ -204,7 +207,7 @@ static void parseLine(char *line, struct Xnamespace **walk_ns)
     /* "allow-extension NV-CONTROL ...": unreviewed extensions */
     if (strcmp(token, "allow-extension") == 0)
     {
-        while ((token = strtok(NULL, " \t")) != NULL)
+        while ((token = strtok(NULL, separators)) != NULL)
         {
             const char *old = curr->allowExtensions ? curr->allowExtensions : " ";
             size_t len = strlen(old) + strlen(token) + 2;
@@ -221,7 +224,7 @@ static void parseLine(char *line, struct Xnamespace **walk_ns)
     /* "grant capture.window clipboard.read ..." - XPrism capabilities */
     if (strcmp(token, "grant") == 0)
     {
-        while ((token = strtok(NULL, " \t")) != NULL)
+        while ((token = strtok(NULL, separators)) != NULL)
         {
             int cap = XpCapFromName(token);
             if (cap < 0)
@@ -254,10 +257,14 @@ Bool XnsLoadConfig(void)
     }
 
     struct Xnamespace *walk_ns = NULL;
-    char linebuf[1024];
-    while (fgets(linebuf, sizeof(linebuf), fp) != NULL)
-        parseLine(linebuf, &walk_ns);
+    char *line = NULL;
+    size_t capacity = 0;
+    while (getline(&line, &capacity, fp) >= 0)
+        parseLine(line, &walk_ns);
 
+    if (!feof(fp))
+        FatalError("failed reading namespace config: %s\n", namespaceConfigFile);
+    free(line);
     fclose(fp);
 
     XNS_LOG("loaded namespace config file: %s\n", namespaceConfigFile);
