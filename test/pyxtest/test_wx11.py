@@ -8,6 +8,7 @@
 import contextlib
 import os
 import shutil
+import socket
 import struct
 import subprocess
 import tempfile
@@ -15,8 +16,8 @@ import time
 from pathlib import Path
 
 import pytest
-from proto import xtest
-from xclient import RawX11Connection, X11Error
+from proto import xi, xtest
+from xclient import Extension, RawX11Connection, X11Error
 
 TARGET = Path(os.environ.get("WX11_DIR", Path(__file__).parents[2] / "wx11" / "target" / "debug"))
 WX11, CLIENT = TARGET / "wx11", TARGET / "wx11-test-client"
@@ -360,6 +361,162 @@ def test_pointer_motion_buttons_and_wheel(xserver, client):
     c.wait_for("axis vertical 15")          # a wheel step down
     inp.fake(MOTION_NOTIFY, x=500, y=500)   # off the window
     c.wait_for("pointer leave")
+
+
+@pytest.mark.xorg_only
+class TestTouchscreen:
+    """Use Xorg's inputtest driver with a dummy screen, without physical input."""
+
+    @pytest.fixture
+    def touch_socket(self):
+        # UNIX socket paths must fit in sockaddr_un even with a long pytest temp path.
+        with tempfile.TemporaryDirectory(prefix="wx11-touch-") as runtime:
+            yield Path(runtime) / "input.sock"
+
+    @pytest.fixture
+    def xserver_args(self, touch_socket, tmp_path):
+        modules = os.environ.get("WX11_TOUCH_MODULE_PATH")
+        if not modules:
+            pytest.skip("set WX11_TOUCH_MODULE_PATH to the Xorg dummy and inputtest module paths")
+        conf = tmp_path / "xorg.conf"
+        conf.write_text(f'''
+Section "Files"
+    ModulePath "{modules}"
+EndSection
+Section "ServerFlags"
+    Option "AutoAddDevices" "false"
+    Option "AutoAddGPU" "false"
+EndSection
+Section "InputDevice"
+    Identifier "Test Touchscreen"
+    Driver "inputtest"
+    Option "SocketPath" "{touch_socket}"
+    Option "DeviceType" "Touch"
+EndSection
+Section "Device"
+    Identifier "Dummy Video"
+    Driver "dummy"
+EndSection
+Section "Monitor"
+    Identifier "Dummy Monitor"
+    HorizSync 30-80
+    VertRefresh 50-75
+EndSection
+Section "Screen"
+    Identifier "Dummy Screen"
+    Device "Dummy Video"
+    Monitor "Dummy Monitor"
+    DefaultDepth 24
+    SubSection "Display"
+        Depth 24
+        Modes "800x600"
+        Virtual 800 600
+    EndSubSection
+EndSection
+Section "ServerLayout"
+    Identifier "Touch Test"
+    Screen "Dummy Screen"
+    InputDevice "Test Touchscreen" "SendCoreEvents"
+EndSection
+''')
+        return ["-config", str(conf), "-configdir", "/dev/null", "-seat", "wx11-test"]
+
+    @pytest.fixture
+    def touchscreen(self, xserver, touch_socket):
+        # Wire layout from xf86-input-inputtest-protocol.h. The UNIX socket
+        # carries native C structs, including padding before the double arrays.
+        event = struct.Struct("@IIIII8s64d64d")
+        @contextlib.contextmanager
+        def connect():
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.settimeout(5)
+                sock.connect(str(touch_socket))
+                with sock.makefile("rb") as responses:
+                    sock.sendall(struct.pack("@IIHH", 12, 0, 1, 0))
+                    length, kind, major, _ = struct.unpack("@IIHH", responses.read(12))
+                    assert (length, kind, major) == (12, 0, 1)
+
+                    def send(kind, contact, x, y):
+                        # The inputtest driver's absolute axes run from 0 to 65535.
+                        axes = [(x + 0.25) * 65535 / 800, (y + 0.25) * 65535 / 600]
+                        sock.sendall(event.pack(event.size, 6, contact, kind, 0,
+                                                b"\x03", *axes, *([0.0] * 126)))
+                        sock.sendall(struct.pack("@II", 8, 1))
+                        assert struct.unpack("@II", responses.read(8)) == (8, 1)
+
+                    yield send
+
+        return connect
+
+    @pytest.fixture
+    def touch(self, touchscreen):
+        with touchscreen() as send:
+            yield send
+
+    def test_multitouch_and_subsurface_coordinates(self, xserver, client, touch):
+        c, _ = _shown(xserver, client, "touch target", "--touch",
+                      "--subsurface", "20x10+30+20")
+        other, window = _shown(xserver, client, "second touch target", "--touch")
+        _move(xserver, window, 100, 0)
+        c.wait_for("touch ready")
+        other.wait_for("touch ready")
+        touch(18, 123, 35, 24)  # XI_TouchBegin
+        c.wait_for("touch down 0 subsurface 5 4")
+        c.wait_for("touch frame")
+        touch(18, 456, 118, 16)
+        other.wait_for("touch down 1 toplevel 18 16")
+        touch(19, 123, 52, 35)  # XI_TouchUpdate, outside the initial target
+        c.wait_for("touch motion 0 22 15")
+        touch(20, 456, 118, 16)  # XI_TouchEnd
+        other.wait_for("touch up 1")
+        touch(20, 123, 52, 35)
+        c.wait_for("touch up 0")
+        assert not any(line.startswith("button ") for line in c.heard() + other.heard())
+
+    def test_pointer_only_client_receives_touch_as_a_click(self, xserver, client, touch):
+        c, _ = _shown(xserver, client, "pointer target")
+        touch(18, 42, 18, 16)
+        c.wait_for("button 0x110 pressed")
+        touch(20, 42, 18, 16)
+        c.wait_for("button 0x110 released")
+
+    def test_device_can_be_disabled_and_enabled(self, xserver, client, touchscreen):
+        c, _ = _shown(xserver, client, "touch capability", "--touch")
+        c.wait_for("touch ready")
+        conn = RawX11Connection(xserver.display_num)
+        opcode = conn.query_extension(Extension.XI).opcode
+        _reply(conn, conn.send_request(xi.XIQueryVersionRequest(opcode, 2, 2)))
+        devices = _reply(conn, conn.send_request(struct.pack("<BBHHxx", opcode, 48, 2, 0)))
+        count = struct.unpack_from("<H", devices.data, 8)[0]
+        offset = 32
+        for _ in range(count):
+            device, _, _, classes, name_len = struct.unpack_from("<5H", devices.data, offset)
+            offset += 12
+            if devices.data[offset:offset + name_len] == b"Test Touchscreen":
+                break
+            offset += (name_len + 3) & ~3
+            for _ in range(classes):
+                offset += 4 * struct.unpack_from("<H", devices.data, offset + 2)[0]
+        else:
+            pytest.fail("inputtest touchscreen is missing")
+
+        enabled = conn.intern_atom("Device Enabled")
+        integer = conn.intern_atom("INTEGER")
+
+        def set_enabled(on):
+            conn.send_request(xi.XIChangePropertyRequest(
+                opcode, device, enabled, integer, format=8, data=bytes([on])))
+            _reply(conn, conn.send_request(struct.pack("<BxH", X_GET_INPUT_FOCUS, 1)))
+
+        set_enabled(False)
+        c.wait_for("touch unavailable")
+        set_enabled(True)
+        c.wait_for("touch ready")
+        with touchscreen() as touch:
+            touch(18, 123, 18, 16)
+            c.wait_for("touch down 0 toplevel 18 16")
+            touch(20, 123, 18, 16)
+            c.wait_for("touch up 0")
 
 
 def test_focus_to_an_x_window_leaves_wayland(xserver, client):

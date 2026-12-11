@@ -17,6 +17,7 @@
 // XPrism namespace socket made with xns-listen. WX11's own connection
 // bridges the clipboard.
 
+mod touch;
 mod x;
 
 use std::cell::RefCell;
@@ -33,7 +34,6 @@ use smithay::delegate_data_device;
 use smithay::delegate_dmabuf;
 use smithay::delegate_output;
 use smithay::delegate_primary_selection;
-use smithay::delegate_seat;
 use smithay::delegate_shm;
 use smithay::delegate_xdg_shell;
 use smithay::input::keyboard::{FilterResult, KeyboardHandle, XkbConfig};
@@ -41,6 +41,7 @@ use smithay::input::pointer::{
     AxisFrame, ButtonEvent, GrabStartData as PointerGrabStartData, MotionEvent, PointerHandle,
 };
 use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData};
+use smithay::input::touch::TouchHandle;
 use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::calloop::generic::Generic;
@@ -278,6 +279,9 @@ pub struct State {
     primary_selection: PrimarySelectionState,
     keyboard: KeyboardHandle<State>,
     pointer: PointerHandle<State>,
+    touch: Option<TouchHandle<State>>,
+    touch_clients: HashMap<ClientId, usize>,
+    contacts: HashMap<u32, touch::Contact>,
     /// the cursor the focused client set, and the window showing it
     cursor: CursorImageStatus,
     cursor_window: Option<u32>,
@@ -762,6 +766,7 @@ impl State {
         };
         let geometry = popup.surface.with_pending_state(|s| s.geometry);
         let wl_surface = popup.surface.wl_surface().clone();
+        let touch = self.client_uses_touch(&wl_surface);
         let Some(conn) = self.conn_for(&wl_surface) else {
             return;
         };
@@ -775,6 +780,7 @@ impl State {
             }
             None => {
                 let win = conn.create_popup(x, y, w, h, alpha);
+                conn.select_touch(win, touch);
                 popup.window = Some(win);
                 popup.x = Some(conn.clone());
                 if popup.grabbed {
@@ -789,6 +795,9 @@ impl State {
     }
 
     fn hide_popup(&mut self, id: &Id) {
+        if let Some(win) = self.popups.get(id).and_then(|popup| popup.window) {
+            self.end_window_touches(win);
+        }
         if let Some(popup) = self.popups.get_mut(id) {
             let Some(conn) = popup.x.clone() else {
                 return;
@@ -898,6 +907,7 @@ impl State {
         alpha: bool,
     ) -> Option<(Rc<XSide>, u32)> {
         let wl_surface = self.toplevels[id].surface.wl_surface().clone();
+        let touch = self.client_uses_touch(&wl_surface);
         let conn = self.conn_for(&wl_surface)?;
         let pid = wl_surface
             .client()
@@ -925,6 +935,7 @@ impl State {
             }
             None => {
                 let win = conn.create_window(w, h, &title, &app_id, alpha, pid);
+                conn.select_touch(win, touch);
                 top.window = Some(win);
                 top.x = Some(conn.clone());
                 win
@@ -1233,6 +1244,9 @@ impl State {
     }
 
     fn hide(&mut self, id: &Id) {
+        if let Some(win) = self.toplevels.get(id).and_then(|top| top.window) {
+            self.end_window_touches(win);
+        }
         if let Some(top) = self.toplevels.get_mut(id) {
             if let (Some(win), Some(conn)) = (top.window.take(), &top.x) {
                 conn.destroy_window(win);
@@ -1496,6 +1510,12 @@ impl State {
                         self.pointer_button(button, pressed, time)
                     }
                 }
+                x::Event::TouchDown(win, id, x, y, time) => self.touch_down(win, id, x, y, time),
+                x::Event::TouchMotion(win, id, x, y, time) => {
+                    self.touch_motion(win, id, x, y, time)
+                }
+                x::Event::TouchUp(win, id, time) => self.touch_up(win, id, time),
+                x::Event::TouchDevicesChanged => self.update_touch_capability(),
                 x::Event::ClipboardOwner(which, owner) => self.x_clipboard_owner(which, owner),
                 x::Event::ClipboardLost(which) => {
                     if self
@@ -2842,7 +2862,6 @@ delegate_xdg_shell!(State);
 delegate_output!(State);
 
 impl OutputHandler for State {}
-delegate_seat!(State);
 delegate_data_device!(State);
 delegate_primary_selection!(State);
 delegate_security_context!(State);
@@ -2988,6 +3007,7 @@ fn main() {
         })
         .expect("keyboard");
     let pointer = seat.add_pointer();
+    let touch = x.has_touchscreen().then(|| touch::add_touch(&mut seat));
     // one output: the X screen. X decides where windows go, so its
     // position is 0,0 and its size the root window's; 60 Hz is a guess
     // that clients only use for pacing hints.
@@ -3033,6 +3053,9 @@ fn main() {
         primary_selection: PrimarySelectionState::new::<State>(&dh),
         keyboard,
         pointer,
+        touch,
+        touch_clients: HashMap::new(),
+        contacts: HashMap::new(),
         cursor: CursorImageStatus::default_named(),
         cursor_window: None,
         button: 0,
