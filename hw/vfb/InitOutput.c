@@ -1012,7 +1012,9 @@ vfbRRScreenSetSize(ScreenPtr  pScreen,
     RRScreenSizeNotify (pScreen);
     RRTellChanged(pScreen);
 
-    return RROutputSetPhysicalSize(pScrPriv->outputs[pScreen->myNum], mmWidth, mmHeight);
+    if (pScrPriv->numOutputs > 0)
+        return RROutputSetPhysicalSize(pScrPriv->outputs[0], mmWidth, mmHeight);
+    return TRUE;
 }
 
 static Bool
@@ -1062,6 +1064,7 @@ vfbRandRInit(ScreenPtr pScreen)
     int i;
     vfbScreenInfoPtr pvfb = vfbGetScreenPriv(pScreen);
     int mmWidth, mmHeight;
+    int dpi = monitorResolution > 0 ? monitorResolution : 96;
 
     if (!RRScreenInit(pScreen))
         return FALSE;
@@ -1081,8 +1084,8 @@ vfbRandRInit(ScreenPtr pScreen)
     for (i = 0; i < pvfb->numCrtcs; i++) {
         vfbCrtcInfoPtr pvci = &pvfb->crtcs[i];
 
-        mmWidth = pvci->width * 25.4 / monitorResolution;
-        mmHeight = pvci->height * 25.4 / monitorResolution;
+        mmWidth = pvci->width * 25.4 / dpi;
+        mmHeight = pvci->height * 25.4 / dpi;
 
         crtc = RRCrtcCreate(pScreen, pvci);
         if (!crtc)
@@ -1132,15 +1135,9 @@ static bool vfbScreenInit(ScreenPtr pScreen, int argc, char **argv, void *closur
 
     vfbSetScreenPriv(pScreen, pvfb);
 
-    int dpix = monitorResolution, dpiy = monitorResolution;
+    int dpi = monitorResolution > 0 ? monitorResolution : 96;
     int ret;
     char *pbits;
-
-    if (dpix == 0)
-        dpix = 100;
-
-    if (dpiy == 0)
-        dpiy = 100;
 
     pvfb->paddedBytesWidth = PixmapBytePad(pvfb->width, pvfb->depth);
     pvfb->bitsPerPixel = vfbBitsPerPixel(pvfb->depth);
@@ -1194,7 +1191,7 @@ static bool vfbScreenInit(ScreenPtr pScreen, int argc, char **argv, void *closur
     miSetPixmapDepths();
 
     ret = fbScreenInit(pScreen, pbits, pvfb->width, pvfb->height,
-                       dpix, dpiy, pvfb->paddedWidth, pvfb->bitsPerPixel);
+                       dpi, dpi, pvfb->paddedWidth, pvfb->bitsPerPixel);
 
     if (!ret)
         return FALSE;
@@ -1247,9 +1244,6 @@ InitOutput(int argc, char **argv)
 
     int i;
     int NumFormats = 0;
-
-    if (!monitorResolution)
-               monitorResolution = 96;
 
     /* initialize pixmap formats */
 
