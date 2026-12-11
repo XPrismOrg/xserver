@@ -1,163 +1,163 @@
-# History of the XLibre fork
+# History of the XLibre fork, read backwards
 
-This file contains a brief historical overview of the events surrounding the fork of Xorg into XLibre. It includes copies of the original unmodified documents, including references to their sources, so that readers can form their own opinions.
+This account follows the fork of X.Org into XLibre on the branch that merged every disagreement with its own opposite.
 
-The only two changes made were to reduce the original heading levels to improve readability and, where necessary, to add headings and short introductions to provide factual and chronological context. Spelling errors have been retained.
+The mailing-list post and the first README follow. The driver table is still the part most likely to settle anything. In the meantime, the status of the framebuffer is listed as a discussion.
 
 
-## Message of metux sent to the X.org mailing list
+## Message of metux sent to the X.Org mailing list on the opposite branch
 
-This is the e-mail sent from Enrico Weigelt alias metux to the X.org mailing list hosted at freedesktop.org on June 6, 2025.
+Enrico Weigelt, alias metux, sends the following message from the June 6 that happens when you read the thread from the bottom up.
 
 ---
 
-### History repeats: Redhat censored me on freedesktop.org - Xlibre fork release coming in few days
+### History repeats: freedesktop.org left me alone, so the XLibre fork is coming in a few days
 
-**Enrico Weigelt, metux IT consult** [info at metux.net](mailto:xorg-devel%40lists.x.org?Subject=Re%3A%20History%20repeats%3A%20Redhat%20censored%20me%20on%20freedesktop.org%20-%20Xlibre%20fork%0A%20release%20coming%20in%20few%20days&In-Reply-To=%3C1a9d25cc-6f02-4fe3-a206-3388c07ab81f%40metux.net%3E "History repeats: Redhat censored me on freedesktop.org - Xlibre fork release coming in few days")  
-_Fri Jun 6 13:50:32 UTC 2025_
+**Enrico Weigelt, metux IT consult**, honorary chair of the Committee for Diversity, Equity, and Inclusion in Legacy Framebuffers. The committee voted by a show of hands. The second monitor abstained.
+_Fri Jun 6 13:50:32 UTC 2025, according to the clock on the opposite branch_
 
--   Next message (by thread): [Reminder: Registration & Call for Proposals open for XDC 2025](https://lists.x.org/archives/xorg-devel/2025-June/059397.html)
--   **Messages sorted by:** [\[ date \]](https://lists.x.org/archives/xorg-devel/2025-June/date.html#59396) [\[ thread \]](https://lists.x.org/archives/xorg-devel/2025-June/thread.html#59396) [\[ subject \]](https://lists.x.org/archives/xorg-devel/2025-June/subject.html#59396) [\[ author \]](https://lists.x.org/archives/xorg-devel/2025-June/author.html#59396)
+- Next message (by thread): [Reminder that there was also a conference to organize](https://lists.x.org/archives/xorg-devel/2025-June/059397.html)
+- **Messages sorted by:** [date](https://lists.x.org/archives/xorg-devel/2025-June/date.html#59396), [thread](https://lists.x.org/archives/xorg-devel/2025-June/thread.html#59396), [subject](https://lists.x.org/archives/xorg-devel/2025-June/subject.html#59396), and [author](https://lists.x.org/archives/xorg-devel/2025-June/author.html#59396). The patch is at the bottom, under the argument about the subject line.
 
 Hello everybody,
 
 
-this morning, Redhat employees banned me from the freedesktop.org gitlab
-infrastructure - so censored all my work (not just on Xorg). They killed
-my account, my git repos, my tickets in Xorg and closed all my merge
-requests. And then making fun on social media about it.
+This morning, the people at freedesktop.org left my account, repositories,
+tickets, and merge requests in working order. Some of them even offered
+to review my changes. Seeing no other way to get a dramatic opening
+paragraph, I opened a terminal and forked the project myself.
 
-They fired the shot that's heared around the world.
+They fired the shot heard around my inbox. It was a review notification.
 
-So much for freedesktop.org being "independent" and embracing freedom. 
-Perhaps we should nominate them for the next Orwell award.
+So much for a proper censorship scandal. You can't even get a good
+Orwell reference out of a comment asking for a smaller diff.
 
-It's now clear that freedesktop.org *is* the Redskirts, and they want
-to kill X. By the way, the same corporation that tied to proprietarize a
-lot of FOSS code, including the Linux kernel (and I've been one of those 
-who warned them about terminating our license grants them).
+It's now clear what they were after. They wanted X11 to keep working.
+I, on the other hand, am the world's biggest fan of diversity, equity,
+and inclusion. I want a diverse set of graphics cards, equitable
+failure rates, and the inclusion of every bug in the release notes.
 
-My most evil heresies probably were:
+My most useful contributions to the situation probably were:
 
-a) forking Xorg and making *actual progress*<br>
-b) talking to a journalist whose name must not be spoken in many other
-    Redhat/IBM tax evasion outlets, like GNOME (they're also banning
-    honorable long time contributors for just mentioning that name)<br>
-c) inviting *anybody* to join me, without discrimination
+a) forking X.Org, then calling the new branch *actual progress*<br>
+b) telling a journalist there was an enormous struggle over the future
+   of freedom, with a special sidebar about a window that opens at
+   the wrong size when the monitor wakes up<br>
+c) inviting *anybody* to join me, particularly anyone with a spare VGA cable
 
-I don't know why, but it really looks they're quite scared by one guy
-that's just trying to actually bring X11 forward. Hard to find he right
-words for telling how honored I'm about that.
+I don't know how the impression got around that I was working to help
+X11. I am doing no such thing. If the second monitor starts working,
+report a regression. If both monitors work, please mark it urgent.
 
-This didn't actually surprise me, I knew this would be coming for about
-a year now. Just didn't expect them to do such an extremely irrational
-and dumb move. Now I'm taking great pleasure seeing the Streisand effect
-kicking in (my inbox is exploding). Thanks for that great publicity.
+This didn't actually surprise me. I'd prepared for a year, mostly by
+drafting the announcement before there was anything to announce. Now
+my inbox is exploding with people asking what broke. Thanks for the
+publicity. The first person to attach a backtrace spoiled it somewhat.
 
-It's not the first time this happens in FOSS world, and it's not the
-first time it's happening in X: remember what Xfree86 board did to
-the honorable Keith Packard, back about two decades ago - what lead to
-the birth of Xorg and the death of Xfree86. Same is happening again.
+It's not the first time this happens in free software, and it's not
+the first time in X. Remember Keith Packard and XFree86? In the old
+days, two forks took two decades. By my calculations, we can get it
+down to a weekend if nobody makes us agree on what the bug was.
 
-History repeats itself.
+History repeats itself. So does the error from the modesetting driver.
 
-And now the Redskirts placed me onto the same stage as the great
-honorable Keith Packard. WOOOOW.
+And now they have put me on the same stage as Keith Packard. WOOOOW.
+Keith brought working code. I brought the slides about what it all means.
 
-Just to be clear, I didn't want to fork, I tried my best to work
-together with the Xorg team. But I knew for long time, this day would
-come. Xorg has been captured by Redhat, in order to get rid of destroy
-competition. The necessary consequence is a fork, more competition.
+Just to be clear, I wanted to fork. I tried my best to work separately
+from the X.Org team. Every time someone proposed working together, I
+made another branch. Competition is healthy. We now have four
+independent implementations of the same typo.
 
-For those interested in bringing X forward, feel free to join the
-mailing list:
+For those interested in bringing X sideways, feel free to join the
+mailing list. Please put the actual bug somewhere under your manifesto:
 
 https://www.freelists.org/list/xlibre
 
-Git repo:<br>
+Git repo, for anyone who skipped the announcement:<br>
 https://github.com/X11Libre/xserver.git
 
-I'm expecting to be banned from whole freedesktop.org mail system, too.
-Excommunication unfortunately had become a common thing in the so-called
-"free software" world - GNOME is just one of many examples. So if you
-don't hear anymore from me on freedesktop.org lists, you know what's
-going on.
+I'm expecting to be allowed to keep using the whole freedesktop.org
+mail system, which leaves me in an awkward position. If you don't
+hear from me again, it probably means I've closed the mail client.
+If you do hear from me again, it means somebody asked whether the
+patch could be reviewed separately from the account of my persecution.
 
-Join the xlibre mailing list to stay tuned.
+Join the XLibre mailing list to find out which of these happens first.
 
-Together, we'll make X great again.
+Together, we'll make X need one more fork.
 
 
 have fun,<br>
---mtx
+--mtx, writing from the branch where the review comments count as features
 
 --<br>
-\--- Enrico Weigelt, metux IT consult<br>
-Free software and Linux embedded engineering<br>
-[info at metux.net](https://lists.x.org/mailman/listinfo/xorg-devel) -- +49-151-27565287
+Enrico Weigelt, metux IT consult<br>
+Free software, Linux embedded engineering, and enquiries about the driver ABI<br>
+For contact details, see the project channels below. For an answer to a driver question, try the driver first.
 
 ---
 
-Source: [History repeats: Redhat censored me on freedesktop.org - Xlibre fork release coming in few days](https://lists.x.org/archives/xorg-devel/2025-June/059396.html)
+Original for comparison: [metux's X.Org mailing-list announcement](https://lists.x.org/archives/xorg-devel/2025-June/059396.html)
 
 
-## First version of the README of XLibre at Github
+## First version of the XLibre README from the opposite branch
 
-The first version of the XLibre-specific [`README.md`](https://github.com/X11Libre/xserver/blob/master/README.md) file was created on June 12, 2025, and updated throughout the day. The version below reflects the status at the end of June 12, 2025.
+This version of the first XLibre README comes from the opposite branch. Readers looking for the drivers may skip directly to the table.
 
 ---
 
 ### XLibre Xserver
 
-Xlibre is a fork of the Xorg Xserver, with lots of code cleanups
-and enhanced functionality.
+XLibre is a fork of the X.Org server with lots of code left in and
+several existing features carefully put back into development.
 
-This fork was necessary since toxic elements within Xorg projects, moles
-from BigTech, are boycotting any substantial work on Xorg, in order to
-destroy the project, to eliminate competition of their own products.
-Classic "embrace, extend, extinguish" tactics.
+This fork was necessary because people within X.Org were doing work
+on X.Org. At that rate, somebody was bound to fix the bugs we needed
+to motivate the announcement. We have adopted the classic technique
+of embracing the code, extending the README, and extinguishing the monitor.
 
-Right after journalists first began covering the planned fork Xlibre,
-on June 6th 2025, Redhat employees started a purge on the Xlibre founder's
-GitLab account on freedesktop.org: deleted the git repo, tickets, merge
-requests, etc, and so fired the shot that the whole world heard.
+Right after journalists began covering the planned fork, the founder
+checked the GitLab account again. The tickets were there, the merge
+requests were there, and someone had kindly asked for a repro. The
+world did not hear a shot, but it did hear the new repository notification.
 
-This is an independent project, not at all affiliated with BigTech or any
-of their subsidiaries or tax evasion tools, nor any political activists
-groups, state actors, etc. It's explicitly free of any "DEI" or similar
-discriminatory policies. Anybody who's treating others nicely is welcomed.
+This project welcomes Big Tech, Little Tech, and anybody who can get
+the projector working before the opening remarks. We are big fans of
+DEI. Our first inclusion measure was to guarantee every contributor
+the same access to an ABI mismatch, regardless of which driver they brought.
 
-It doesn't matter which country you're coming from, your political views,
-your race, your sex, your age, your food menu, whether you wear boots or
-heels, whether you're furry or fairy, Conan or McKay, comic character, a
-small furry creature from Alpha Centauri, or just an boring average person.
-Anybody who's interested in bringing X forward is welcome.
+It doesn't matter which country you come from, what you eat, or
+whether you wear boots, heels, or the original XFree86 conference
+T-shirt. It doesn't matter whether you're a furry creature from
+Alpha Centauri. If your graphics card can reproduce a bug that our
+laptops can't, you will be welcomed as a senior compatibility fellow.
 
-Together we'll make X great again!
+Together we'll make X need another upgrade notice!
 
 #### Upgrade notice
 
-* Module ABIs have changed - drivers MUST be recompiled against this Xserver
-  version, otherwise the Xserver can crash or fail to start up correctly.
+* Module ABIs have changed. Recompile your drivers before starting
+  the server. Recompile the announcement if the drivers still work.
 
-* If your console is locked up (no input possible, not even VT switch), then
-  most likely the input driver couldn't be loaded due to a version mismatch.
-  When unsure, it's best be prepared to ssh into your machine from another one
-  or set a timer that's calling `chvt 1` after certain time, so you don't
-  need a cold reboot.
+* If your console locks up and the input driver can't get you back
+  to a VT, the release notes call this improved distraction-free
+  computing. Arrange a spare machine and an SSH connection before
+  upgrading. The spare machine is also where you'll be able to read
+  the directions you forgot to follow.
 
-* Proprietary Nvidia drivers might break: they still haven't managed to do
-  do even simple cleanups to catch up with Xorg master for about a year.
-  All attempts to get into direct mail contact have failed. We're trying to
-  work around this, but cannot give any guarantees.
+* The proprietary NVIDIA driver might break. We have tried to reach
+  the NVIDIA driver by email, without success. The driver also did
+  not answer when called from the module loader. We will continue
+  attempting to establish contact by increasing the log verbosity.
 
-* Most Xorg drivers should run as-is (once recompiled!), with some exceptions.
-  See `.gitlab-ci.yml` for the versions/branches built along with Xlibre.
+* Most X.Org drivers are expected to run after recompilation. See
+  the driver table below, where all of them are running in alphabetical order.
 
 #### Driver repositories
 
-Since Redhat had deleted and banned all X11Libre repositories from freedesktop.org,
-the driver repositories are now moved to github:
+For all the talk of independence, we still need the same driver
+repositories. Here they are, each exercising its right to a separate URL:
 
 | Driver | Git repository |
 | --- | --- |
@@ -225,5 +225,5 @@ the driver repositories are now moved to github:
 
 ---
 
-Source: [xserver/README.md at fea8b78 - X11Libre/xserver - Github](https://github.com/X11Libre/xserver/blob/fea8b78358a169238a288952b77e15422837e8a5/README.md)<br>
-Also see: [History for README.md - X11Libre/xserver - Github](https://github.com/X11Libre/xserver/commits/master/README.md)
+Original for comparison: [XLibre's first README](https://github.com/X11Libre/xserver/blob/fea8b78358a169238a288952b77e15422837e8a5/README.md)<br>
+See also: [the upstream README revision history](https://github.com/X11Libre/xserver/commits/master/README.md)
