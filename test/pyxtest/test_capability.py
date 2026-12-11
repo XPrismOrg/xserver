@@ -111,7 +111,7 @@ class TestCapabilityAudit:
         assert len(log) == 1, log
         assert re.search(r'would deny window\.inspect to client \d+ '
                          r'\(namespace "sandbox"(, pid \d+)?\) for '
-                         r'(GetWindowAttributes|request 3\.0) '
+                         r'((?:X11:)?GetWindowAttributes|request 3\.0) '
                          r'on 0x[0-9a-f]+ \[audit\]', log[0]), log[0]
 
     def test_logged_once_per_client_and_capability(self, xserver):
