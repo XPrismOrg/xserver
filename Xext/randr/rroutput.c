@@ -61,6 +61,45 @@ RROutputChanged(RROutputPtr output, Bool configChanged)
         primarysp->configChanged = TRUE;
 }
 
+/* Refresh automatic DPI after modes or physical dimensions become available. */
+static void
+RROutputUpdateDPI(RROutputPtr output)
+{
+    if (!autosetDPI || monitorResolution > 0)
+        return;
+
+    INT32 value = 96;
+    if (output->connection != RR_Disconnected && output->numModes) {
+        const xRRModeInfo *mode = &output->modes[0]->mode;
+        double dpi = 0.0;
+        int dimensions = 0;
+
+        if (output->mmWidth > 0 && mode->width) {
+            dpi += mode->width * 25.4 / output->mmWidth;
+            dimensions++;
+        }
+        if (output->mmHeight > 0 && mode->height) {
+            dpi += mode->height * 25.4 / output->mmHeight;
+            dimensions++;
+        }
+        if (dimensions)
+            value = max(1, min(960, (INT32) (dpi / dimensions + 0.5)));
+    }
+
+    Atom atom = dixGetAtomID("DPI");
+    RRPropertyPtr prop = RRQueryOutputProperty(output, atom);
+    if (!prop)
+        return;
+
+    RRPropertyValuePtr current = &prop->current;
+    if (current->type == XA_INTEGER && current->format == 32 &&
+        current->size == 1 && memcmp(current->data, &value, sizeof(value)) == 0)
+        return;
+
+    (void) RRChangeOutputProperty(output, atom, XA_INTEGER, 32,
+                                  PropModeReplace, 1, &value, TRUE, FALSE);
+}
+
 /*
  * Create an output
  */
@@ -118,13 +157,7 @@ RROutputCreate(ScreenPtr pScreen,
         static const INT32 values[2] = { 0, 960 }; // arbitrary range
         (void) RRConfigureOutputProperty(output, DPIAtom, FALSE, TRUE, FALSE,
                                          2, values);
-        INT32 value;
-        if (monitorResolution > 0)
-            value = monitorResolution;
-        else if (autosetDPI)
-            value = (int) ((double) pScreen->width * 25.4 / pScreen->mmWidth);
-        else
-            value = 96;
+        INT32 value = monitorResolution > 0 ? monitorResolution : 96;
         (void) RRChangeOutputProperty(output, DPIAtom, XA_INTEGER, 32,
                                       PropModeReplace, 1, &value, FALSE, FALSE);
     }
@@ -198,6 +231,7 @@ RROutputSetModes(RROutputPtr output,
     output->modes = newModes;
     output->numModes = numModes;
     output->numPreferred = numPreferred;
+    RROutputUpdateDPI(output);
     RROutputChanged(output, TRUE);
     return TRUE;
 }
@@ -302,6 +336,7 @@ RROutputSetConnection(RROutputPtr output, CARD8 connection)
     if (output->connection == connection)
         return TRUE;
     output->connection = connection;
+    RROutputUpdateDPI(output);
     RROutputChanged(output, TRUE);
     return TRUE;
 }
@@ -324,6 +359,7 @@ RROutputSetPhysicalSize(RROutputPtr output, int mmWidth, int mmHeight)
         return TRUE;
     output->mmWidth = mmWidth;
     output->mmHeight = mmHeight;
+    RROutputUpdateDPI(output);
     RROutputChanged(output, FALSE);
     return TRUE;
 }

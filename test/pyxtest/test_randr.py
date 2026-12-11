@@ -58,6 +58,46 @@ def randr_xclient_swapped(xclient_swapped):
     return xclient_swapped, ext.opcode
 
 
+class TestRandROutputDPI:
+    @pytest.fixture
+    def xserver_args(self):
+        return ["-dpi", "auto", "-crtcs", "2@640x480"]
+
+    def test_output_dpi_tracks_physical_size(self, xserver, randr_xclient):
+        if xserver.server_type != "xvfb":
+            pytest.skip("requires Xvfb CRTCs")
+
+        client, opcode, first = randr_xclient
+        dpi_atom = client.intern_atom("DPI")
+        integer = client.intern_atom("INTEGER")
+        resources = randr.GetScreenResourcesCurrentRequest(opcode=opcode,
+                                                           window=client.root_window)
+        client.send_request(resources)
+        reply = client.recv_response(timeout=5.0)
+        assert isinstance(reply, X11Reply)
+        n_crtcs, n_outputs = struct.unpack_from("<HH", reply.data, 16)
+        assert n_outputs == 2
+        second = struct.unpack_from("<I", reply.data, 32 + 4 * (n_crtcs + 1))[0]
+
+        def get_dpi(output):
+            client.send_request(randr.GetOutputPropertyRequest(
+                opcode=opcode, output=output, property_atom=dpi_atom, type_atom=integer,
+            ))
+            response = client.recv_response(timeout=5.0)
+            assert isinstance(response, X11Reply)
+            assert struct.unpack_from("<I", response.data, 16)[0] == 1
+            return struct.unpack_from("<I", response.data, 32)[0]
+
+        assert get_dpi(first) == 96
+        assert get_dpi(second) == 96
+        # The screen is larger than the first output mode. Only that output's
+        # physical size changes, so its 640x480 mode should report 128 DPI.
+        client.send_request(struct.pack("<BBHIHHII", opcode, 7, 5, client.root_window,
+                                        1280, 1024, 127, 95))
+        assert get_dpi(first) == 128
+        assert get_dpi(second) == 96
+
+
 class TestRandROutputProperty:
     """Tests for RRChangeOutputProperty vulnerabilities."""
 

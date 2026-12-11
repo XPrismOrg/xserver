@@ -161,8 +161,10 @@ none (no fonts), or 16 (16 bit fonts only).
 .TP 8
 .B \-dpi \fIresolution\fP
 sets the resolution for all screens, in dots per inch.
-To be used when the server cannot determine the screen size(s) from the
-hardware.
+Use \fB\-dpi auto\fR to derive each RandR output's DPI property from
+its preferred mode (or the first advertised mode) and physical dimensions.
+Outputs with no usable size or mode report 96 DPI.
+The property gives applications the density of each output.
 .TP 8
 .B dpms
 enables DPMS (display power management services), where supported.  The
