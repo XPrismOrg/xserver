@@ -97,6 +97,7 @@ Equipment Corporation.
 #include "dix/screensaver_priv.h"
 #include "dix/selection_priv.h"
 #include "dix/server_priv.h"
+#include "dix/touchfeedback.h"
 #include "include/extinit.h"
 #include "include/misc.h"
 #include "os/audit_priv.h"
@@ -281,6 +282,7 @@ dix_main(int argc, char *argv[], char *envp[])
     UnrefCursor(rootCursor);
     UndisplayDevices();
     DisableAllDevices();
+    TouchFeedbackReset();
 
     /* Now free up whatever must be freed */
     if (screenIsSaved == SCREEN_SAVER_ON)

@@ -79,6 +79,7 @@ SOFTWARE.
  */
 
 #include <dix-config.h>
+#include "dix/touchfeedback.h"
 
 #include <stdbool.h>
 #include <X11/X.h>
@@ -1611,6 +1612,66 @@ DeliverEmulatedMotionEvent(DeviceIntPtr dev, TouchPointInfoPtr ti,
     }
 }
 
+static void ProcessDeviceEvent(InternalEvent *ev, DeviceIntPtr dev);
+
+static int
+DeliverTouchPointerGesture(DeviceIntPtr dev, TouchPointInfoPtr ti,
+                           InternalEvent *ev, TouchListener *listener,
+                           WindowPtr win, GrabPtr grab)
+{
+    DeviceEvent *event = &ev->device_event;
+    if (touchHoldEnabled && InputDevIsMaster(dev) && dev->touch->mode == XIDirectTouch &&
+        event->type == ET_TouchBegin && ti->emulate_pointer &&
+        listener->type == TOUCH_LISTENER_POINTER_REGULAR && ti->num_listeners == 1 &&
+        !grab && !dev->deviceGrab.grab && dev->button && !dev->button->buttonsDown &&
+        !(event->flags & (TOUCH_CLIENT_ID | TOUCH_REPLAYING))) {
+        ti->pointer_deferred = TRUE;
+        ti->pointer_hold = TRUE;
+        ti->pointer_start_x = event->root_x;
+        ti->pointer_start_y = event->root_y;
+        ti->pointer_start_time = event->time;
+        return Success;
+    }
+
+    if (!ti->pointer_deferred)
+        return DeliverTouchEmulatedEvent(dev, ti, ev, listener, win, grab);
+
+    int64_t dx = event->root_x - ti->pointer_start_x;
+    int64_t dy = event->root_y - ti->pointer_start_y;
+    Bool moved = dx * dx + dy * dy > TOUCH_SLOP_PX * TOUCH_SLOP_PX;
+    if (event->type == ET_TouchUpdate && moved && !dev->deviceGrab.grab) {
+        InternalEvent start = { .device_event = *event };
+        start.any.type = ET_TouchBegin;
+        start.device_event.detail.button = 1;
+        start.device_event.root_x = ti->pointer_start_x;
+        start.device_event.root_y = ti->pointer_start_y;
+        start.device_event.root_x_frac = 0;
+        start.device_event.root_y_frac = 0;
+        ti->pointer_deferred = FALSE;
+        DeliverTouchEmulatedEvent(dev, ti, &start, listener, win, grab);
+        UpdateDeviceState(dev, &start.device_event);
+        return DeliverTouchEmulatedEvent(dev, ti, ev, listener, win, grab);
+    }
+
+    if (event->type == ET_TouchEnd && !dev->deviceGrab.grab &&
+        !(event->flags & (TOUCH_CLIENT_ID | TOUCH_ACCEPT | TOUCH_REJECT | TOUCH_DEVICE_DISABLED))) {
+        InternalEvent button = { .device_event = *event };
+        button.device_event.flags = XIPointerEmulated;
+        button.device_event.detail.button = ti->pointer_hold && !moved &&
+            (CARD32) (event->time - ti->pointer_start_time) >= TOUCH_HOLD_MS ? 3 : 1;
+        if (button.device_event.detail.button > dev->button->numButtons)
+            button.device_event.detail.button = 1;
+        if (dev->button->numButtons) {
+            InternalEvent release = button;
+            button.any.type = ET_ButtonPress;
+            release.any.type = ET_ButtonRelease;
+            ProcessDeviceEvent(&button, dev);
+            ProcessDeviceEvent(&release, dev);
+        }
+    }
+    return Success;
+}
+
 /**
  * Processes and delivers a TouchBegin, TouchUpdate, or a
  * TouchEnd event.
@@ -1627,14 +1688,21 @@ ProcessTouchEvent(InternalEvent *ev, DeviceIntPtr dev)
     uint32_t touchid;
     int type = ev->any.type;
     int emulate_pointer = ! !(ev->device_event.flags & TOUCH_POINTER_EMULATED);
+    Bool update_pointer_state = emulate_pointer;
     DeviceIntPtr kbd;
 
     if (!t)
         return;
 
+    TouchFeedbackEvent(dev, &ev->device_event);
     touchid = ev->device_event.touchid;
 
     if (type == ET_TouchBegin && !(ev->device_event.flags & TOUCH_REPLAYING)) {
+        for (int i = 0; i < t->num_touches; i++) {
+            TouchPointInfoPtr other = &t->touches[i];
+            if (other->active && other->sourceid == ev->device_event.sourceid)
+                other->pointer_hold = FALSE;
+        }
         ti = TouchBeginTouch(dev, ev->device_event.sourceid, touchid,
                              emulate_pointer);
     }
@@ -1713,11 +1781,12 @@ ProcessTouchEvent(InternalEvent *ev, DeviceIntPtr dev)
      * DeliverTouchEvents if a TouchEnd was delivered to a grabbing
      * owner */
     DeliverTouchEvents(dev, ti, ev, ev->device_event.resource);
+    update_pointer_state = emulate_pointer && !ti->pointer_deferred;
     if (ev->any.type == ET_TouchEnd)
         TouchEndTouch(dev, ti);
 
  out:
-    if (emulate_pointer)
+    if (update_pointer_state)
         UpdateDeviceState(dev, &ev->device_event);
 }
 
@@ -1844,6 +1913,8 @@ ProcessDeviceEvent(InternalEvent *ev, DeviceIntPtr device)
     int corestate;
     DeviceIntPtr mouse = NULL, kbd = NULL;
     DeviceEvent *event = &ev->device_event;
+
+    TouchFeedbackPointer(device, event);
 
     if (IsPointerDevice(device)) {
         kbd = GetMaster(device, KEYBOARD_OR_FLOAT);
@@ -2038,7 +2109,7 @@ DeliverTouchBeginEvent(DeviceIntPtr dev, TouchPointInfoPtr ti,
 
     if (listener->type == TOUCH_LISTENER_POINTER_REGULAR ||
         listener->type == TOUCH_LISTENER_POINTER_GRAB) {
-        rc = DeliverTouchEmulatedEvent(dev, ti, ev, listener, win, grab);
+        rc = DeliverTouchPointerGesture(dev, ti, ev, listener, win, grab);
         if (rc == Success) {
             listener->state = TOUCH_LISTENER_IS_OWNER;
             /* async grabs cannot replay, so automatically accept this touch */
@@ -2091,7 +2162,7 @@ DeliverTouchEndEvent(DeviceIntPtr dev, TouchPointInfoPtr ti, InternalEvent *ev,
          * This is part two of the hack in DeactivatePointerGrab
          */
         if (listener->state != TOUCH_LISTENER_HAS_END) {
-            rc = DeliverTouchEmulatedEvent(dev, ti, ev, listener, win, grab);
+            rc = DeliverTouchPointerGesture(dev, ti, ev, listener, win, grab);
 
              /* Once we send a TouchEnd to a legacy listener, we're already well
               * past the accepting/rejecting stage (can only happen on
@@ -2169,7 +2240,7 @@ DeliverTouchEvent(DeviceIntPtr dev, TouchPointInfoPtr ti, InternalEvent *ev,
     else if (ev->any.type == ET_TouchUpdate) {
         if (listener->type == TOUCH_LISTENER_POINTER_REGULAR ||
             listener->type == TOUCH_LISTENER_POINTER_GRAB)
-            DeliverTouchEmulatedEvent(dev, ti, ev, listener, win, grab);
+            DeliverTouchPointerGesture(dev, ti, ev, listener, win, grab);
         else if (TouchResourceIsOwner(ti, listener->listener) ||
                  has_ownershipmask)
             rc = DeliverOneTouchEvent(client, dev, ti, grab, win, ev);
