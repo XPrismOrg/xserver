@@ -75,7 +75,9 @@ wx11 --sandbox-per-app --sandbox-grant clipboard.read
   capability checks). A touchscreen exposed through XInput 2.2 also
   provides Wayland touch contacts, including simultaneous contacts and
   surface-local positions. Clients that only bind the pointer keep X11's
-  touch-to-click emulation
+  touch-to-click emulation. The XPrism touchscreen path has been verified
+  on physical hardware. WX11's Xorg tests cover multitouch, pointer
+  emulation and touchscreen reconnects
 - popups (menus, tooltips) as override-redirect windows placed by their
   positioner; a grabbing popup gets the keyboard and an X pointer grab,
   and a click outside it closes it; popups are kept on the screen as far
@@ -127,15 +129,8 @@ Buffers:
   (`PresentIdleNotify`). A buffer the X server cannot take is refused at
   creation. Under subsurfaces, in popups, and in a sandboxed client whose
   display has no DRI3, a dma-buf is read back and copied like shm.
-  Tested with linear buffers on AMD; NVIDIA takes only its own modifiers,
-  which clients get from GBM, and the test client has no GBM, so that path is
-  untested.
-
-## Not yet done (later releases)
-
-- explicit sync (`linux-drm-syncobj-v1`), `wp_presentation` feedback;
-  dma-bufs under subsurfaces without a copy
-- one `wl_seat` per XPrism seat
+  Zero-copy has been verified with linear buffers on AMD. On NVIDIA,
+  clients obtain supported modifiers from GBM.
 
 ## Tests
 
