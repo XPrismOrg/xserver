@@ -1,6 +1,6 @@
 ### xprism-xserver 26.12.01.01
 
-glamor: fall back to EGL image storage when NVIDIA rejects a shared buffer during Reverse PRIME
+glamor: handle linear buffers shared with NVIDIA during Reverse PRIME by falling back to direct EGL import and texture storage
 
 ### xprism-xserver 26.12.01
 
