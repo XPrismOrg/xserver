@@ -35,6 +35,8 @@
 #include "os/fmt.h"
 
 #include "scrnintstr.h"
+#include "damagestr.h"
+#include "pixmapstr.h"
 #include "dix.h"
 #include "dixstruct.h"
 #include "tests-common.h"
@@ -227,6 +229,30 @@ bswap_test(void)
     assert(result_64 == expect_64);
 }
 
+/* Stand-in for a driver's source validation hook. */
+static void
+test_source_validate(DrawablePtr drawable, int x, int y, int width, int height,
+                     unsigned int subWindowMode)
+{
+}
+
+static void
+pixmap_empty_dirty_region(void)
+{
+    ScreenRec screen = { .SourceValidate = test_source_validate };
+    DrawableRec source = { .pScreen = &screen };
+    PixmapRec destination = { .drawable = { .width = 16, .height = 16 } };
+    DamageRec damage = { 0 };
+    PixmapDirtyUpdateRec dirty = {
+        .src = &source, .secondary_dst = &destination, .damage = &damage,
+    };
+
+    RegionNull(&damage.damage);
+    assert(!PixmapSyncDirtyHelper(&dirty));
+    assert(screen.SourceValidate == test_source_validate);
+    RegionUninit(&damage.damage);
+}
+
 const testfunc_t*
 misc_test(void)
 {
@@ -235,6 +261,7 @@ misc_test(void)
         dix_update_desktop_dimensions,
         dix_request_size_checks,
         bswap_test,
+        pixmap_empty_dirty_region,
         NULL,
     };
     return testfuncs;

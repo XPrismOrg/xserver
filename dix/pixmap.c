@@ -383,15 +383,6 @@ Bool PixmapSyncDirtyHelper(PixmapDirtyUpdatePtr dirty)
     }
     RegionInit(&pixregion, &box, 1);
 
-    /*
-     * SourceValidate is used by the software cursor code
-     * to pull the cursor off of the screen when reading
-     * bits from the frame buffer. Bypassing this function
-     * leaves the software cursor in place
-     */
-    SourceValidate = pScreen->SourceValidate;
-    pScreen->SourceValidate = miSourceValidate;
-
     RegionTranslate(&pixregion, dirty->x, dirty->y);
     RegionIntersect(&pixregion, &pixregion, region);
 
@@ -402,11 +393,21 @@ Bool PixmapSyncDirtyHelper(PixmapDirtyUpdatePtr dirty)
 
     RegionTranslate(&pixregion, -dirty->x, -dirty->y);
 
+    /*
+     * SourceValidate is used by the software cursor code
+     * to pull the cursor off of the screen when reading
+     * bits from the frame buffer. Bypassing this function
+     * leaves the software cursor in place
+     */
+    SourceValidate = pScreen->SourceValidate;
+    pScreen->SourceValidate = miSourceValidate;
+
     if (!pScreen->root || dirty->rotation == RR_Rotate_0)
         PixmapDirtyCopyArea(dst, dirty->src, dirty->x, dirty->y,
                             dirty->dst_x, dirty->dst_y, &pixregion);
     else
         PixmapDirtyCompositeRotate(dst, dirty, &pixregion);
     pScreen->SourceValidate = SourceValidate;
+    RegionUninit(&pixregion);
     return TRUE;
 }
