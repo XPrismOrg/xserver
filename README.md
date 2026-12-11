@@ -105,13 +105,16 @@ apply to it like to any X client, and sandboxed ones (via
 XPrism handles multiple simultaneous touches in X11. Composited desktops
 show faint contact indicators, trails, and hold feedback. Pointer-only
 windows support tap, drag, and right-click on release after a stationary
-hold. WX11 forwards multitouch to Wayland applications.
+hold. Touchscreen input has been verified on physical hardware. WX11
+forwards multitouch to Wayland applications, with automated coverage for
+simultaneous contacts and device reconnects.
 
 ### Platform abstraction layer
 
-Operating-system specific code, such as peer credentials, process
-information and sandbox detection, is kept behind one interface with a
-backend per OS. See [doc/pal.md](doc/pal.md).
+The [platform layer](doc/pal.md) provides peer credentials and process
+information to XPrism and supplies Linux sandbox classification to
+Xnamespace. Xorg manages sessions and device discovery through its DDX
+backends.
 
 ## Supported platforms
 
@@ -227,16 +230,6 @@ the frames read back pixel for pixel, works with drivers 595 and 620, as
 the X screen's GPU and as an offload GPU (an RTX 3060 behind an AMD iGPU,
 an RTX 4050 laptop GPU behind an AMD 660M); so does NVIDIA's proprietary
 X driver as the opt-in.
-
-Not yet done or not yet tested:
-
-- **Display:** GPU hotplug on real hardware.
-- **WX11:** zero-copy buffers with NVIDIA's modifiers (zero-copy works and
-  is tested on AMD).
-- **Platform layer:** the session (libseat) and device (udev; `/dev` on
-  the BSDs) modules are written and tested, but the server does not use
-  them yet; device hotplug on the BSDs and dropping privileges
-  (Landlock, pledge) are not written.
 
 The protocol XPrism extends, X-NAMESPACE 1.2, may still change, and
 its changes keep compatibility.

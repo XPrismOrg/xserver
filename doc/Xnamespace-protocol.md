@@ -2,10 +2,9 @@ X-NAMESPACE protocol extension, version 1.2
 ===========================================
 
 This document specifies an X11 protocol extension for the Xnamespace
-feature. Its purpose is to let an authorized management client
-**dynamically manage namespaces at runtime** — the settings that today can
-only be provisioned statically from the `namespace.conf` file at server
-startup (see `doc/Xnamespace.md` and `Xext/namespace/config.c`).
+feature. Authorized management clients use it to create and manage
+namespaces at runtime. The server loads its initial namespaces from the
+[startup configuration](Xnamespace.md).
 
 The expected user is a container/session manager: it creates a namespace
 when a container starts and deletes it when the container finishes. Traffic

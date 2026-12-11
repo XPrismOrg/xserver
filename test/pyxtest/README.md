@@ -112,6 +112,13 @@ server type:
 pytest test/pyxtest/ -v --server-type=xvfb --server-type=xwayland
 ```
 
+## Touchscreen tests
+
+The [WX11 touchscreen tests](../../wx11/README.md#tests) run Xorg in
+isolation with a dummy video driver and inject contacts through the
+inputtest driver. They cover contact delivery, pointer emulation,
+feedback, and reconnects.
+
 ## CLI options
 
 | Option                         | Description                               |

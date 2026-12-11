@@ -134,6 +134,12 @@ New namespace configuration keywords: `grant`, `allow-extension`,
 
 ### Display
 
+- **Per-monitor DPI:** `-dpi auto` derives the RandR `DPI` property from
+  each output's physical dimensions and preferred mode.
+- **Touchscreens:** X11 handles simultaneous contacts, with subtle
+  feedback on composited desktops and touch-to-click for pointer-only
+  applications. Touch has been verified on physical hardware.
+
 - **Atomic modesetting** in the modesetting driver fixed for turning
   CRTCs and outputs off (0cecf64e4). It was the default from 26.11.01
   (c0f51ac7a) and is off by default again, as upstream, after it made
@@ -177,7 +183,7 @@ Wayland applications as ordinary X windows, managed by any X11 window
 manager (b94a78f6d and following):
 
 - toplevels and popups, with popups kept on screen;
-- keyboard and pointer input;
+- keyboard and pointer input, plus multitouch from XInput 2.2;
 - one output (`wl_output`, `xdg_output`): the X screen;
 - clipboard and primary selection between Wayland and X applications,
   including large transfers;
@@ -196,11 +202,12 @@ manager (b94a78f6d and following):
 
 ### Platform abstraction layer
 
-[doc/pal.md](doc/pal.md). Operating-system specific code is moved behind
-one interface with a backend per OS (d2e378b08): peer credentials,
-process command lines (dad5086f0) and sandbox detection are done; session
-and device handling have the interface only. A test fails when new
-OS-specific `#if`s appear outside the layer.
+The [platform layer](doc/pal.md) supplies peer credentials, process
+command lines and Linux sandbox classification to the server. It also
+provides libseat and device enumeration APIs with backend tests. Xorg
+session management and device discovery run through the DDX backends.
+The OS conditional test guards against new platform-specific branches
+outside the layer and the legacy OS directories.
 
 ### New protocol extensions
 
@@ -299,8 +306,9 @@ X.Org Server:
 - **CI:** every push builds and tests on Linux (the full suite,
   including piglit, the X Test Suite and a
   virtual KMS device; the unit and protocol tests also under
-  AddressSanitizer and UndefinedBehaviorSanitizer) and on the four BSDs (unit tests and the Python
-  test suite).
+  AddressSanitizer and UndefinedBehaviorSanitizer). FreeBSD, NetBSD and
+  DragonFly BSD build Xorg and Xvfb and run native unit tests. All four
+  BSD jobs, including OpenBSD, run the Python protocol tests on Xvfb.
 - **Tests:** every security check has a test that is shown to fail when
   the check is removed. The Python suite also passes with glamor on AMD
   and NVIDIA GPUs. The display paths were checked on real AMD hardware
