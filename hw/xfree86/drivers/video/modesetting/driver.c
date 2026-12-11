@@ -882,20 +882,28 @@ redisplay_dirty(ScreenPtr screen, PixmapDirtyUpdatePtr dirty, int *timeout)
 
     PixmapRegionInit(&pixregion, dirty->secondary_dst);
     DamageRegionAppend(&dirty->secondary_dst->drawable, &pixregion);
-    PixmapSyncDirtyHelper(dirty);
+    Bool copied = PixmapSyncDirtyHelper(dirty);
+
+#ifdef GLAMOR
+    modesettingPtr ms = modesettingPTR(xf86ScreenToScrn(screen));
+
+    if (copied && ms->drmmode.glamor_gbm) {
+        if (screen->isGPU) {
+            /*
+             * The regular block handler flushed before this copy. Submit
+             * the new contents of the scanout buffer before sleeping.
+             */
+            ms->glamor.block_handler(screen);
+        } else {
+            /* The secondary can read the shared buffer as soon as we return. */
+            ms->glamor.finish(screen);
+        }
+    }
+#else
+    (void) copied;
+#endif
 
     if (!screen->isGPU) {
-#ifdef GLAMOR
-        modesettingPtr ms = modesettingPTR(xf86ScreenToScrn(screen));
-        /*
-         * When copying from the primary framebuffer to the shared pixmap,
-         * we must ensure the copy is complete before the secondary starts a
-         * copy to its own framebuffer (some secondarys scanout directly from
-         * the shared pixmap, but not all).
-         */
-        if (ms->drmmode.glamor_gbm)
-            ms->glamor.finish(screen);
-#endif
         /* Ensure the secondary processes the damage immediately */
         if (timeout)
             *timeout = 0;
