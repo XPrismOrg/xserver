@@ -890,13 +890,15 @@ impl XSide {
             } else {
                 Vec::new()
             };
-            let _ = self.conn.xinput_xi_select_events(
+            if let Ok(cookie) = self.conn.xinput_xi_select_events(
                 window,
                 &[xinput::EventMask {
                     deviceid: xinput::Device::ALL_MASTER.into(),
                     mask,
                 }],
-            );
+            ) {
+                let _ = cookie.check();
+            }
         }
     }
 
