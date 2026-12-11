@@ -431,10 +431,12 @@ glamor_egl_image_from_dma_bufs(ScreenPtr screen,
         ADD_ATTR(img_attrs, attr_num, offsets[plane]);
         ADD_ATTR(img_attrs, attr_num, planeAttrs[plane][PLANE_PITCH]);
         ADD_ATTR(img_attrs, attr_num, strides[plane]);
-        ADD_ATTR(img_attrs, attr_num, planeAttrs[plane][PLANE_MODIFIER_LO]);
-        ADD_ATTR(img_attrs, attr_num, (uint32_t)(modifier & 0xFFFFFFFFULL));
-        ADD_ATTR(img_attrs, attr_num, planeAttrs[plane][PLANE_MODIFIER_HI]);
-        ADD_ATTR(img_attrs, attr_num, (uint32_t)(modifier >> 32ULL));
+        if (modifier != DRM_FORMAT_MOD_INVALID) {
+            ADD_ATTR(img_attrs, attr_num, planeAttrs[plane][PLANE_MODIFIER_LO]);
+            ADD_ATTR(img_attrs, attr_num, (uint32_t)(modifier & 0xFFFFFFFFULL));
+            ADD_ATTR(img_attrs, attr_num, planeAttrs[plane][PLANE_MODIFIER_HI]);
+            ADD_ATTR(img_attrs, attr_num, (uint32_t)(modifier >> 32ULL));
+        }
     }
     ADD_ATTR(img_attrs, attr_num, EGL_NONE);
 #undef ADD_ATTR
@@ -1255,11 +1257,13 @@ glamor_back_pixmap_from_fd(PixmapPtr pixmap,
     glamor_egl_priv_t *glamor_egl =
         glamor_egl_get_screen_private(screen);
 
-    if (glamor_egl->can_texture_gbm_bo) {
-        return glamor_back_pixmap_from_fd_gbm(pixmap, fd,
-                                              width, height,
-                                              stride, depth, bpp);
-    }
+    if (glamor_egl->can_texture_gbm_bo &&
+        glamor_back_pixmap_from_fd_gbm(pixmap, fd, width, height,
+                                      stride, depth, bpp))
+        return TRUE;
+
+    /* A GBM import can report a modifier that EGL rejects for a buffer
+     * allocated on another GPU. Retry with the original implicit buffer. */
 #endif
     return glamor_back_pixmap_from_fd_direct(pixmap, fd,
                                              width, height,
