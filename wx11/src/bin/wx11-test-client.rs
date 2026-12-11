@@ -750,7 +750,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for App {
         seat: &wl_seat::WlSeat,
         event: wl_seat::Event,
         _: &(),
-        _: &Connection,
+        connection: &Connection,
         qh: &QueueHandle<App>,
     ) {
         if let wl_seat::Event::Capabilities {
@@ -767,13 +767,30 @@ impl Dispatch<wl_seat::WlSeat, ()> for App {
                 if caps.contains(wl_seat::Capability::Touch) {
                     if app.touch.is_none() {
                         app.touch = Some(seat.get_touch(qh, ()));
-                        say("touch ready".into());
+                        connection.display().sync(qh, TouchReady);
                     }
                 } else if let Some(touch) = app.touch.take() {
                     touch.release();
                     say("touch unavailable".into());
                 }
             }
+        }
+    }
+}
+
+struct TouchReady;
+
+impl Dispatch<wl_callback::WlCallback, TouchReady> for App {
+    fn event(
+        _: &mut App,
+        _: &wl_callback::WlCallback,
+        event: wl_callback::Event,
+        _: &TouchReady,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            say("touch ready".into());
         }
     }
 }

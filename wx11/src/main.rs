@@ -780,7 +780,9 @@ impl State {
             }
             None => {
                 let win = conn.create_popup(x, y, w, h, alpha);
-                conn.select_touch(win, touch);
+                if touch {
+                    conn.select_touch(win, true);
+                }
                 popup.window = Some(win);
                 popup.x = Some(conn.clone());
                 if popup.grabbed {
@@ -935,7 +937,9 @@ impl State {
             }
             None => {
                 let win = conn.create_window(w, h, &title, &app_id, alpha, pid);
-                conn.select_touch(win, touch);
+                if touch {
+                    conn.select_touch(win, true);
+                }
                 top.window = Some(win);
                 top.x = Some(conn.clone());
                 win
