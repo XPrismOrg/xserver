@@ -1,28 +1,44 @@
-# The Great Fork of `/dev/null`
+# The XLibre fork, with every bit flipped
 
-*Fictional satire about metux and the politics of maintaining an X server.*
+## Message from metux to the Intergalactic X.Org mailing list
 
-The trouble began when a user plugged in a second monitor. The server
-detected it, the cursor moved onto it, and the monitor displayed nothing
-else. The user filed a bug with the subject “HDMI black, cursor works.”
+Hello everybody,
 
-Metux called an emergency meeting. The cursor, as the only thing
-successfully displayed, was invited to chair. The meeting opened with a
-motion to establish whether a screen could be called black if the pointer
-was white. The motion passed. The monitor stayed black.
+This morning, freedesktop.org left my account open, my repositories
+intact, and my merge requests available for review. I had to start the
+fork myself. Frankly, I had hoped Big Tech would do more of the work.
 
-A contributor attached a six-line patch. Metux asked whether the patch
-respected the independence of the display server. The contributor said
-it respected the pitch of the framebuffer. This was entered into the
-minutes as a partial answer.
+I am metux, the world's biggest fan of diversity, equity, and inclusion.
+I want every graphics card, from the newest Radeon to the oldest
+Voodoo, to have an equal opportunity to crash the server.
 
-By lunchtime, there were two repositories, three mailing lists, and a
-driver compatibility table long enough to span both monitors. The
-release notes listed the additional repository under “multi-output
-support.”
+I am also here to clear up a persistent misunderstanding. I am not
+working to help X11. If your second monitor starts working, please
+file a regression. If both monitors work, mark it urgent.
 
-At 18:04, someone built the six-line patch. The second monitor lit up.
-The user closed the bug with “thanks, works.” A reply arrived asking
-whether “works” referred to the patch or the new governance model.
+People keep asking whether I wanted to fork. Of course I did. Every
+time somebody said we could work together, I made another branch.
+We now have four independent implementations of the same typo.
 
-The user had already gone back to work.
+Have fun,
+
+metux
+
+## The first XLibre README from the opposite branch
+
+XLibre is a fork of the X.Org server with lots of code left in and
+several existing features carefully put back into development.
+
+We welcome corporate sponsorship. A sponsor gets its name on the
+splash screen, which may be the only thing the graphics driver manages
+to draw. Everybody else is welcome too. Just bring a GPU that fails in
+a way we haven't seen before.
+
+### Upgrade notice
+
+- If the driver ABI matches, rebuild the driver and try again.
+- If the keyboard works, resist the urge to type `git pull`.
+- If a patch makes X11 better, please send it to X.Org. We're trying
+  to get something done here.
+
+Together, we'll make X11 need one more fork.
