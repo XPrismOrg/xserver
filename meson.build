@@ -241,6 +241,7 @@ endif
 xorgsdkdir = join_paths(get_option('prefix'), get_option('includedir'), 'xorg')
 
 build_xvfb = get_option('xvfb')
+build_xsixel = get_option('xsixel')
 
 build_xephyr = get_option('xephyr')
 
@@ -252,6 +253,7 @@ build_xmodesetting = get_option('xmodesetting')
 
 build_xserver = (build_xorg or
                  build_xvfb or
+                 build_xsixel or
                  build_xephyr or
                  build_xfake or
                  build_xfbdev or
@@ -260,6 +262,7 @@ build_xserver = (build_xorg or
 summary({
         'Xorg': build_xorg,
         'Xvfb': build_xvfb,
+        'Xsixel': build_xsixel,
         'Xephyr': build_xephyr,
         'Xfake': build_xfake,
         'Xfbdev': build_xfbdev,

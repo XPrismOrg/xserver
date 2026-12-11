@@ -138,6 +138,8 @@ Commonly used options are `-Dxorg=true` (the hardware server),
 `-Dxephyr=true` (a nested server) and `-Dxns_listen=enabled` (the launcher
 helper). See [meson_options.txt](meson_options.txt) for the full list.
 
+Use `-Dxsixel=true` to build [Xsixel](hw/xsixel/README.md) for SIXEL terminals.
+
 ## Trying it out
 
 Namespaces are configured in a file. This one defines a namespace called
