@@ -263,20 +263,22 @@ glamor_create_texture_from_image(ScreenPtr screen,
 
     if (glamor_egl->has_OES_EGL_image) {
         glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, image);
-    } else if (glamor_egl->has_EXT_EGL_image_storage) {
+        if (glGetError() == GL_NO_ERROR)
+            goto success;
+    }
+
+    /* NVIDIA can bind linear buffers from another GPU through texture
+     * storage even when the OES entry point rejects the same image. */
+    if (glamor_egl->has_EXT_EGL_image_storage) {
         glEGLImageTargetTexStorageEXT(GL_TEXTURE_2D, image, NULL);
-    } else {
-        glDeleteTextures(1, texture);
-        glBindTexture(GL_TEXTURE_2D, 0);
-        return FALSE;
+        if (glGetError() == GL_NO_ERROR)
+            goto success;
     }
 
-    if (glGetError() != GL_NO_ERROR) {
-        glDeleteTextures(1, texture);
-        glBindTexture(GL_TEXTURE_2D, 0);
-        return FALSE;
-    }
+    glDeleteTextures(1, texture);
+    return FALSE;
 
+success:
     glBindTexture(GL_TEXTURE_2D, 0);
     return TRUE;
 }
