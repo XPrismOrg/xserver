@@ -134,6 +134,8 @@ pal_session_open_device(struct pal_session *s, const char *path, int *device_id)
     *device_id = -1;
     if (!s)
         return -EINVAL;
+    if (!s->active)
+        return -EACCES;
     int id = libseat_open_device(s->seat, path, &fd);
     if (id < 0)
         return errno ? -errno : -EIO;

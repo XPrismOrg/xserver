@@ -107,7 +107,7 @@ device_describe(struct udev_device *dev, enum pal_device_class cls,
 int
 pal_device_enumerate(enum pal_device_class cls, pal_device_proc found, void *data)
 {
-    if (cls != PAL_DEVICE_GPU && cls != PAL_DEVICE_INPUT)
+    if (!found || (cls != PAL_DEVICE_GPU && cls != PAL_DEVICE_INPUT))
         return -EINVAL;
 
     struct udev *udev = udev_new();
@@ -118,9 +118,11 @@ pal_device_enumerate(enum pal_device_class cls, pal_device_proc found, void *dat
         udev_unref(udev);
         return -ENOMEM;
     }
-    udev_enumerate_add_match_subsystem(en, class_subsystem(cls));
-    udev_enumerate_add_match_sysname(en, class_pattern(cls));
-    int ret = udev_enumerate_scan_devices(en);
+    int ret = udev_enumerate_add_match_subsystem(en, class_subsystem(cls));
+    if (ret >= 0)
+        ret = udev_enumerate_add_match_sysname(en, class_pattern(cls));
+    if (ret >= 0)
+        ret = udev_enumerate_scan_devices(en);
 
     struct udev_list_entry *entry;
     udev_list_entry_foreach(entry, ret < 0 ? NULL : udev_enumerate_get_list_entry(en)) {
@@ -203,14 +205,14 @@ pal_device_monitor_start(pal_device_proc added, pal_device_proc removed,
         m->mon = udev_monitor_new_from_netlink(m->udev, "udev");
     if (!m->mon)
         goto fail;
-    if (udev_monitor_filter_add_match_subsystem_devtype(m->mon, "drm", NULL) < 0 ||
-        udev_monitor_filter_add_match_subsystem_devtype(m->mon, "input", NULL) < 0 ||
+    if ((ret = udev_monitor_filter_add_match_subsystem_devtype(m->mon, "drm", NULL)) < 0 ||
+        (ret = udev_monitor_filter_add_match_subsystem_devtype(m->mon, "input", NULL)) < 0 ||
         (ret = udev_monitor_enable_receiving(m->mon)) < 0)
         goto fail;
     m->fd = udev_monitor_get_fd(m->mon);
     if (m->fd < 0 || !SetNotifyFd(m->fd, monitor_readable, X_NOTIFY_READ, m)) {
         m->fd = -1;
-        ret = -ENOMEM;
+        ret = -EIO;
         goto fail;
     }
     *out = m;

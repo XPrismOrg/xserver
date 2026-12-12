@@ -12,13 +12,10 @@
 #include <dix-config.h>
 
 #include <errno.h>
-#include <fcntl.h>
-#include <signal.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <sys/syscall.h>
 
 #include "os/pal/backend.h"
 #include "os/pal/pal.h"
@@ -29,27 +26,33 @@ pal_backend_process_grouping(pid_t pid)
     char path[64];
     snprintf(path, sizeof(path), "/proc/%ld/cgroup", (long) pid);
 
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
+    FILE *file = fopen(path, "re");
+    if (!file)
         return NULL;
 
-    char buf[4096];
-    ssize_t n = read(fd, buf, sizeof(buf) - 1);
-    close(fd);
-    if (n <= 0)
-        return NULL;
-    buf[n] = '\0';
-    return strdup(buf);
+    char *record = NULL;
+    size_t size = 0;
+    if (getdelim(&record, &size, '\0', file) < 0 || ferror(file)) {
+        free(record);
+        record = NULL;
+    }
+    fclose(file);
+    return record;
 }
 
 bool
 pal_backend_pidfd_alive(int pidfd)
 {
-#ifdef SYS_pidfd_send_signal
-    return pidfd >= 0 && syscall(SYS_pidfd_send_signal, pidfd, 0, NULL, 0) == 0;
-#else
-    return false;
-#endif
+    if (pidfd < 0)
+        return false;
+
+    /* A pidfd goes readable on exit. Polling needs no signal permission. */
+    struct pollfd fd = { .fd = pidfd, .events = POLLIN };
+    int ret;
+    do {
+        ret = poll(&fd, 1, 0);
+    } while (ret < 0 && errno == EINTR);
+    return ret == 0;
 }
 
 static int
@@ -69,16 +72,25 @@ unescape_unit(const char *s, size_t len)
     if (!out)
         return NULL;
     for (size_t i = 0; i < len; i++) {
-        if (s[i] == '\\' && i + 3 < len && s[i + 1] == 'x' &&
-            hexval(s[i + 2]) >= 0 && hexval(s[i + 3]) >= 0) {
-            *o++ = (char) (hexval(s[i + 2]) * 16 + hexval(s[i + 3]));
+        unsigned char c = s[i];
+        if (c == '\\') {
+            if (i + 3 >= len || s[i + 1] != 'x' ||
+                hexval(s[i + 2]) < 0 || hexval(s[i + 3]) < 0)
+                goto invalid;
+            c = hexval(s[i + 2]) * 16 + hexval(s[i + 3]);
             i += 3;
-        } else {
-            *o++ = s[i];
         }
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'))
+            goto invalid;
+        *o++ = c;
     }
     *o = '\0';
     return out;
+
+invalid:
+    free(out);
+    return NULL;
 }
 
 /* does s[0..len) end in "-<digits>.scope"? returns the length without it */
@@ -102,6 +114,8 @@ parse_unit(const char *unit, size_t len, char **engine, char **app_id)
 {
     static const char flatpak[] = "app-flatpak-";
     static const char snap[] = "snap.";
+    static const char scope[] = ".scope";
+    size_t scopeLen = sizeof(scope) - 1;
 
     if (len > sizeof(flatpak) - 1 && strncmp(unit, flatpak, sizeof(flatpak) - 1) == 0) {
         const char *id = unit + sizeof(flatpak) - 1;
@@ -113,10 +127,13 @@ parse_unit(const char *unit, size_t len, char **engine, char **app_id)
         return;
     }
 
-    if (len > sizeof(snap) - 1 && strncmp(unit, snap, sizeof(snap) - 1) == 0) {
+    if (len > sizeof(snap) - 1 + scopeLen &&
+        strncmp(unit, snap, sizeof(snap) - 1) == 0 &&
+        memcmp(unit + len - scopeLen, scope, scopeLen) == 0) {
         const char *name = unit + sizeof(snap) - 1;
-        const char *dot = memchr(name, '.', len - (sizeof(snap) - 1));
-        if (!dot || dot == name)
+        const char *end = unit + len - scopeLen;
+        const char *dot = memchr(name, '.', end - name);
+        if (!dot || dot == name || dot + 1 == end)
             return;
         *app_id = unescape_unit(name, dot - name);
         *engine = *app_id ? strdup("snap") : NULL;
@@ -159,7 +176,9 @@ pal_process_parse_grouping(const char *record, char **engine, char **app_id)
                     free(*app_id);
                     *app_id = NULL;
                 }
-                p += clen + 1;
+                if (!slash)
+                    break;
+                p = slash + 1;
             }
         }
         line = nl ? nl + 1 : line + linelen;
