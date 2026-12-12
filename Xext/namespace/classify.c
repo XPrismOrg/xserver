@@ -41,32 +41,36 @@ static Bool anyRules(void)
 /* the namespace of its own for @p appId, made from @p tmpl */
 static struct Xnamespace *perAppNamespace(struct Xnamespace *tmpl, const char *appId)
 {
+    struct Xnamespace *ns;
+    xorg_list_for_each_entry(ns, &ns_list, entry) {
+        if (ns->classifiedFrom && strcmp(ns->classifiedFrom, tmpl->name) == 0 &&
+            strcmp(ns->classifiedAppId, appId) == 0)
+            return ns;
+    }
+
     char name[XNS_NAME_MAX + 1];
     int n = snprintf(name, sizeof(name), "%s.%s", tmpl->name, appId);
-    if (n < 0 || (size_t) n >= sizeof(name))
-        return tmpl;
-
-    struct Xnamespace *ns = XnsLookup(name, n);
-    if (ns) {
-        /* ours from an earlier client; a configured namespace of the same
-           name isn't, and the template is the safe fallback */
-        if (ns->classifiedFrom && strcmp(ns->classifiedFrom, tmpl->name) == 0)
-            return ns;
-        return tmpl;
+    if (n < 0 || (size_t) n >= sizeof(name) || XnsLookup(name, n)) {
+        static unsigned int serial;
+        do {
+            n = snprintf(name, sizeof(name), "app.%u", ++serial);
+        } while (XnsLookup(name, n));
     }
 
     int err;
     ns = XnsCreate(name, n, XnsCaps(tmpl), XNS_ATTR_TRANSIENT, &err);
     if (!ns)
-        return tmpl;
+        return &ns_anon;
     ns->xpcaps = tmpl->xpcaps;
     ns->injectInto = tmpl->injectInto ? strdup(tmpl->injectInto) : NULL;
     ns->allowExtensions = tmpl->allowExtensions ? strdup(tmpl->allowExtensions) : NULL;
     ns->classifiedFrom = strdup(tmpl->name);
+    ns->classifiedAppId = strdup(appId);
     if ((tmpl->injectInto && !ns->injectInto) ||
-        (tmpl->allowExtensions && !ns->allowExtensions) || !ns->classifiedFrom) {
+        (tmpl->allowExtensions && !ns->allowExtensions) ||
+        !ns->classifiedFrom || !ns->classifiedAppId) {
         XnsDestroyNamespace(ns);
-        return tmpl;
+        return &ns_anon;
     }
     return ns;
 }

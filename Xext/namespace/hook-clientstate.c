@@ -1,12 +1,11 @@
 /* SPDX-License-Identifier: X11 OR MIT OR AGPL-3.0-or-later */
 /* Copyright (C) 2026 Enrico Weigelt, metux IT consult <info@metux.net> */
-#define HOOK_NAME "clienstate"
+#define HOOK_NAME "clientstate"
 
 #include <dix-config.h>
 
 #include "dix/registry_priv.h"
 #include "os/client_priv.h"
-#include "os/auth.h"
 #include "os/listener_priv.h"
 
 #include "namespace.h"
@@ -33,21 +32,18 @@ void hookClientState(CallbackListPtr *pcbl, void *unused, void *calldata)
         break;
     }
 
-    case ClientStateRunning:
+    case ClientStateRunning: {
         if (subj->socketBound)
             break;
-        subj->authId = AuthorizationIDOfClient(client);
-
-        short unsigned int name_len = 0, data_len = 0;
-        const char * name = NULL;
-        char * data = NULL;
-        if (AuthorizationFromID(subj->authId, &name_len, &name, &data_len, &data)) {
-            XnamespaceAssignClient(subj, XnsFindByAuth(name_len, name, data_len, data));
+        struct Xnamespace *ns = XnsFindByAuthId(AuthorizationIDOfClient(client));
+        if (ns) {
+            XnamespaceAssignClient(subj, ns);
             XnsClassifyClient(client, subj);
         } else {
-            XNS_HOOK_LOG("no auth data - assuming anon\n");
+            XNS_HOOK_LOG("no namespace for authorization, using anon\n");
         }
         break;
+    }
 
     case ClientStateRetained:
         break;

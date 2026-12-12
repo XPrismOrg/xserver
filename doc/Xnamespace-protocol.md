@@ -307,7 +307,8 @@ Runtime equivalent of an `auth` config line; internally calls
 The key is carried as raw bytes; the hex encoding in the config file
 (`hex2bin()` in `config.c`) is a text-file affordance with no place in a
 binary protocol. Targeting a built-in namespace → `BadAccess`. `BadName`
-if no such namespace; `BadValue` if `auth-proto` is empty; `BadAlloc` on
+if no such namespace; `BadValue` if the server rejects the protocol or token;
+`BadMatch` if the authorization is already assigned to a namespace; `BadAlloc` on
 failure.
 
 (Three length-prefixed STRING8s in a fixed order — the request stays
@@ -570,9 +571,10 @@ The extension defines no new error codes; it reuses core errors:
  * `BadName`   — namespace name empty, illegal, reserved-delimiter,
    duplicate on create, or not found.
  * `BadValue`  — reserved capability/attribute bit set; bad `onclients`
-   value; empty auth protocol; unknown listener handle; bad
+   value; rejected authorization protocol or token; unknown listener handle; bad
    listener fds.
- * `BadMatch`  — token handle does not belong to the named namespace.
+ * `BadMatch`  — authorization is already assigned, or the token handle
+   does not belong to the named namespace.
  * `BadAlloc`  — out of memory.
 
 

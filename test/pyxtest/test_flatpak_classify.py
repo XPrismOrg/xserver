@@ -44,6 +44,7 @@ def xserver_args(tmp_path):
         f"  classify flatpak {EDITOR_ID}\n"
         "namespace boxed root\n"
         f"  auth {COOKIE_PROTO.decode()} {BOXED_COOKIE.hex()}\n"
+        "namespace flatpak.org.example.Named root\n"
     )
     return ["-namespace", str(conf)]
 
@@ -120,6 +121,20 @@ class TestClassify:
             assert _info(xserver, c)[:2] == ["editor", EDITOR_ID]
         finally:
             c.close()
+
+    def test_application_namespace_with_existing_name(self, xserver):
+        first = _flatpak(xserver, "org.example.Named")
+        try:
+            namespace, app, _, engine = _info(xserver, first)
+            assert namespace.startswith("app.")
+            assert (app, engine) == ("org.example.Named", "flatpak")
+            second = _flatpak(xserver, "org.example.Named")
+            try:
+                assert _info(xserver, second)[0] == namespace
+            finally:
+                second.close()
+        finally:
+            first.close()
 
     def test_a_namespace_cookie_decides(self, xserver):
         """only clients that would be in root are classified"""

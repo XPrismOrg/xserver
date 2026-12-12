@@ -216,7 +216,7 @@ ProcXnsAddAuthToken(ClientPtr client)
     int rc = XnsAddToken(ns, proto, stuff->protoLen, data, stuff->dataLen,
                          &handle);
     if (rc != Success)
-        return rc;             /* BadAlloc */
+        return rc;
 
     xXnsAddAuthTokenReply reply = { .tokenHandle = handle };
     X_REPLY_FIELD_CARD32(tokenHandle);

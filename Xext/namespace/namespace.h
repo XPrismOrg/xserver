@@ -42,6 +42,7 @@ struct Xnamespace {
     char *classifyEngine;       /* "classify ENGINE [APP]" (classify.c), or NULL */
     char *classifyAppId;        /* that application only; NULL: a template */
     char *classifiedFrom;       /* made by classify.c from this template */
+    char *classifiedAppId;      /* app ID of a namespace made by classify.c */
     struct xorg_list auth_tokens;
     CARD32 tokenHandleSeq;      /* monotonic per-namespace handle counter */
     size_t refcnt;
@@ -91,7 +92,6 @@ void XnsAppInfoUnref(struct XnsAppInfo *app);
 
 struct XnamespaceClientPriv {
     Bool isServer;
-    XID authId;
     struct Xnamespace* ns;
     Bool socketBound;           /* placed by its listener; auth data ignored */
     struct XnsAppInfo *app;     /* set for socket-bound clients, else NULL */
@@ -131,7 +131,7 @@ void XnsRemoveListenersOf(struct Xnamespace *ns);
 struct Xnamespace *XnsListenerNamespace(void *label, struct XnsAppInfo **app);
 CARD32 XnsCaps(const struct Xnamespace *ns);
 CARD32 XnsAttrs(const struct Xnamespace *ns);
-struct Xnamespace* XnsFindByAuth(size_t szAuthProto, const char* authProto, size_t szAuthToken, const char* authToken);
+struct Xnamespace *XnsFindByAuthId(XID authId);
 void XnamespaceAssignClient(struct XnamespaceClientPriv *priv, struct Xnamespace *ns);
 void XnamespaceAssignClientByName(struct XnamespaceClientPriv *priv, const char *name);
 
