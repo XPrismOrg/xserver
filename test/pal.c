@@ -88,6 +88,9 @@ pal_grouping_hints(void)
     /* malformed */
     check_grouping("0::/app.slice/app-flatpak-org.example.Foo.scope\n", NULL, NULL);
     check_grouping("0::/app.slice/app-flatpak--1.scope\n", NULL, NULL);
+    check_grouping("0::/app.slice/app-flatpak-org.example.bad\\x00id-9.scope\n", NULL, NULL);
+    check_grouping("0::/app.slice/app-flatpak-org.example.bad\\xQ9-9.scope\n", NULL, NULL);
+    check_grouping("0::/app.slice/snap.firefox.firefox.service\n", NULL, NULL);
     check_grouping("garbage", NULL, NULL);
     check_grouping("", NULL, NULL);
     check_grouping(NULL, NULL, NULL);
@@ -254,6 +257,7 @@ pal_devices_enumerate(void)
     assert(pal_device_enumerate(PAL_DEVICE_GPU, record_device, &gpus) == 0);
     assert(pal_device_enumerate(PAL_DEVICE_INPUT, record_device, &inputs) == 0);
     assert(pal_device_enumerate((enum pal_device_class) 7, record_device, &gpus) == -EINVAL);
+    assert(pal_device_enumerate(PAL_DEVICE_GPU, NULL, NULL) == -EINVAL);
 
     /* every DRM primary node and every input node, and nothing else
        (no connectors, render nodes or control nodes) */

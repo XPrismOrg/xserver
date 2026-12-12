@@ -104,10 +104,7 @@ void pal_process_parse_grouping(const char *record, char **engine, char **app_id
  *
  *  Opens DRM and input device nodes through the session manager and
  *  tells the server when the session is switched away and back (VT
- *  switch). Backends: libseat (seatd or logind; Linux, FreeBSD,
- *  DragonFly, NetBSD), systemd-logind over D-Bus (Linux), direct (the
- *  server opens devices itself; root or a suitably privileged user;
- *  OpenBSD), stub.
+ *  switch). The backend uses libseat where available.
  * ------------------------------------------------------------------ */
 
 struct pal_session;
@@ -151,10 +148,8 @@ int pal_session_switch(struct pal_session *s, int vt);
 /* ------------------------------------------------------------------ *
  *  devices: find GPUs and input devices, and follow hotplug
  *
- *  Backends: udev (Linux), devd + sysctl (FreeBSD, DragonFly),
- *  hotplug(4) + drm/wscons enumeration (OpenBSD, NetBSD), stub.
- *  GPU enumeration itself can use libdrm's drmGetDevices2() everywhere;
- *  the backend adds seat assignment, boot-VGA detection and hotplug.
+ *  The Linux udev backend adds seat assignment, boot-VGA detection and
+ *  hotplug. The portable backend enumerates device nodes in /dev.
  * ------------------------------------------------------------------ */
 
 enum pal_device_class {

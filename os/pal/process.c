@@ -15,7 +15,7 @@ int
 pal_process_describe(const struct peer_identity *id, struct pal_process_info *info)
 {
     memset(info, 0, sizeof(*info));
-    if (!id || !(id->fields & PEER_ID_PID))
+    if (!id || !(id->fields & PEER_ID_PID) || id->pid <= 0)
         return -ESRCH;
 
     pal_process_cmdline(id->pid, &info->cmd_name, &info->cmd_args);

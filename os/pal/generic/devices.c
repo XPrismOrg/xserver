@@ -36,7 +36,7 @@ static const struct {
 int
 pal_device_enumerate(enum pal_device_class cls, pal_device_proc found, void *data)
 {
-    if (cls != PAL_DEVICE_GPU && cls != PAL_DEVICE_INPUT)
+    if (!found || (cls != PAL_DEVICE_GPU && cls != PAL_DEVICE_INPUT))
         return -EINVAL;
 
     for (size_t i = 0; i < sizeof(device_nodes) / sizeof(device_nodes[0]); i++) {
