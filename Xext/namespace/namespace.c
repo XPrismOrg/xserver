@@ -192,21 +192,16 @@ void XnamespaceAssignClientByName(struct XnamespaceClientPriv *priv, const char 
     XnamespaceAssignClient(priv, newns);
 }
 
-struct Xnamespace* XnsFindByAuth(size_t szAuthProto, const char* authProto, size_t szAuthToken, const char* authToken)
+struct Xnamespace *XnsFindByAuthId(XID authId)
 {
     struct Xnamespace *walk;
     xorg_list_for_each_entry(walk, &ns_list, entry) {
         struct auth_token *at;
         xorg_list_for_each_entry(at, &walk->auth_tokens, entry) {
-            int protoLen = at->authProto ? strlen(at->authProto) : 0;
-            if ((protoLen == szAuthProto) &&
-                (at->authTokenLen == szAuthToken) &&
-                (memcmp(at->authTokenData, authToken, szAuthToken)==0) &&
-                (memcmp(at->authProto, authProto, szAuthProto)==0))
+            if (at->authId == authId)
                 return walk;
         }
     }
 
-    // default to anonymous if credentials aren't assigned to specific NS
-    return &ns_anon;
+    return NULL;
 }

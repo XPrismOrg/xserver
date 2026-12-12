@@ -325,11 +325,16 @@ struct Xnamespace *XnsFindByName(const char* name) {
  * @param data     raw key bytes (may be NULL when @p datalen is 0)
  * @param datalen  length of @p data
  * @param[out] handleOut if non-NULL, set to the new token's handle
- * @return Success, or BadAlloc on allocation failure
+ * @return Success, BadValue if authorization fails, BadMatch if the
+ *         authorization already belongs to a namespace, or BadAlloc.
  */
 int XnsAddToken(struct Xnamespace *ns, const char *proto, size_t protolen,
                 const char *data, size_t datalen, CARD32 *handleOut)
 {
+    if (!protolen || protolen > UINT16_MAX || !datalen || datalen > UINT16_MAX ||
+        memchr(proto, '\0', protolen))
+        return BadValue;
+
     struct auth_token *t = calloc(1, sizeof(*t));
     if (!t)
         return BadAlloc;
@@ -341,18 +346,24 @@ int XnsAddToken(struct Xnamespace *ns, const char *proto, size_t protolen,
     }
 
     t->authTokenLen = datalen;
-    if (datalen) {
-        t->authTokenData = malloc(datalen);
-        if (!t->authTokenData) {
-            free(t->authProto);
-            free(t);
-            return BadAlloc;
-        }
-        memcpy(t->authTokenData, data, datalen);
+    t->authTokenData = malloc(datalen);
+    if (!t->authTokenData) {
+        free(t->authProto);
+        free(t);
+        return BadAlloc;
     }
+    memcpy(t->authTokenData, data, datalen);
 
     t->authId = AddAuthorization((unsigned int) protolen, t->authProto,
                                  (unsigned int) datalen, t->authTokenData);
+    if (!t->authId || XnsFindByAuthId(t->authId)) {
+        int rc = t->authId ? BadMatch : BadValue;
+        free(t->authProto);
+        free(t->authTokenData);
+        free(t);
+        return rc;
+    }
+
     t->handle = ++ns->tokenHandleSeq;   /* 1-based; 0 is never a valid handle */
     xorg_list_append(&t->entry, &ns->auth_tokens);
 
@@ -583,6 +594,7 @@ void XnsDestroyNamespace(struct Xnamespace *ns)
     free(ns->classifyEngine);
     free(ns->classifyAppId);
     free(ns->classifiedFrom);
+    free(ns->classifiedAppId);
     free((void *) ns->name);
     free(ns);
 }

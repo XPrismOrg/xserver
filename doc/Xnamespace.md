@@ -47,6 +47,8 @@ cgroup Flatpak runs them in:
 A line naming the application wins over a template. Only clients that
 would otherwise be in the root namespace are moved; a client using a
 namespace's own token, or a listener socket, stays where that puts it.
+If the generated name is too long or already in use, the server assigns
+the application its own namespace with a generated `app.N` name.
 The [platform layer](pal.md) uses cgroups for fallback confinement.
 When a pidfd shows that the connecting process has exited, the server
 assigns the client to the anonymous namespace.
