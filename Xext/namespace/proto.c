@@ -338,6 +338,35 @@ ProcXnsGetClientNamespace(ClientPtr client)
     return X_SEND_REPLY_WITH_RPCBUF(client, reply, buf);
 }
 
+/* the wire layout of every request and reply (namespaceproto.h) */
+_Static_assert(sizeof(xXnsQueryVersionReq) == sz_xXnsQueryVersionReq, "xXnsQueryVersionReq size");
+_Static_assert(sizeof(xXnsListNamespacesReq) == sz_xXnsListNamespacesReq, "xXnsListNamespacesReq size");
+_Static_assert(sizeof(xXnsCreateNamespaceReq) == sz_xXnsCreateNamespaceReq, "xXnsCreateNamespaceReq size");
+_Static_assert(sizeof(xXnsDeleteNamespaceReq) == sz_xXnsDeleteNamespaceReq, "xXnsDeleteNamespaceReq size");
+_Static_assert(sizeof(xXnsQueryNamespaceReq) == sz_xXnsQueryNamespaceReq, "xXnsQueryNamespaceReq size");
+_Static_assert(sizeof(xXnsSetNamespaceFlagsReq) == sz_xXnsSetNamespaceFlagsReq, "xXnsSetNamespaceFlagsReq size");
+_Static_assert(sizeof(xXnsAddAuthTokenReq) == sz_xXnsAddAuthTokenReq, "xXnsAddAuthTokenReq size");
+_Static_assert(sizeof(xXnsRemoveAuthTokenReq) == sz_xXnsRemoveAuthTokenReq, "xXnsRemoveAuthTokenReq size");
+_Static_assert(sizeof(xXnsListAuthTokensReq) == sz_xXnsListAuthTokensReq, "xXnsListAuthTokensReq size");
+_Static_assert(sizeof(xXnsGetClientNamespaceReq) == sz_xXnsGetClientNamespaceReq, "xXnsGetClientNamespaceReq size");
+_Static_assert(sizeof(xXnsQueryVersionReply) == sz_xXnsQueryVersionReply, "xXnsQueryVersionReply size");
+_Static_assert(sizeof(xXnsListNamespacesReply) == sz_xXnsListNamespacesReply, "xXnsListNamespacesReply size");
+_Static_assert(sizeof(xXnsAckReply) == sz_xXnsAckReply, "xXnsAckReply size");
+_Static_assert(sizeof(xXnsQueryNamespaceReply) == sz_xXnsQueryNamespaceReply, "xXnsQueryNamespaceReply size");
+_Static_assert(sizeof(xXnsSetNamespaceFlagsReply) == sz_xXnsSetNamespaceFlagsReply, "xXnsSetNamespaceFlagsReply size");
+_Static_assert(sizeof(xXnsAddAuthTokenReply) == sz_xXnsAddAuthTokenReply, "xXnsAddAuthTokenReply size");
+_Static_assert(sizeof(xXnsListAuthTokensReply) == sz_xXnsListAuthTokensReply, "xXnsListAuthTokensReply size");
+_Static_assert(sizeof(xXnsGetClientNamespaceReply) == sz_xXnsGetClientNamespaceReply, "xXnsGetClientNamespaceReply size");
+_Static_assert(sizeof(xXnsAddListenerReq) == sz_xXnsAddListenerReq, "xXnsAddListenerReq size");
+_Static_assert(sizeof(xXnsAddListenerReply) == sz_xXnsAddListenerReply, "xXnsAddListenerReply size");
+_Static_assert(sizeof(xXnsRemoveListenerReq) == sz_xXnsRemoveListenerReq, "xXnsRemoveListenerReq size");
+_Static_assert(sizeof(xXnsGetClientInfoReq) == sz_xXnsGetClientInfoReq, "xXnsGetClientInfoReq size");
+_Static_assert(sizeof(xXnsGetClientInfoReply) == sz_xXnsGetClientInfoReply, "xXnsGetClientInfoReply size");
+_Static_assert(sizeof(xXnsSetNamespaceGrantsReq) == sz_xXnsSetNamespaceGrantsReq, "xXnsSetNamespaceGrantsReq size");
+_Static_assert(sizeof(xXnsSetPermissionAgentReq) == sz_xXnsSetPermissionAgentReq, "xXnsSetPermissionAgentReq size");
+_Static_assert(sizeof(xXnsAnswerPermissionReq) == sz_xXnsAnswerPermissionReq, "xXnsAnswerPermissionReq size");
+_Static_assert(sizeof(xXnsSetNamespaceInjectScopeReq) == sz_xXnsSetNamespaceInjectScopeReq, "xXnsSetNamespaceInjectScopeReq size");
+
 /* the protocol's grant bits are the server's capability bits */
 _Static_assert(XNS_GRANT_ALL == XP_CAP_ALL, "XNS_GRANT_* out of sync with enum xp_cap");
 _Static_assert(XNS_GRANT_DISPLAY_CONFIGURE == XP_CAP_BIT(XP_CAP_DISPLAY_CONFIGURE),
