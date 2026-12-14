@@ -218,3 +218,66 @@ class TestNamespaceRecord:
         errors = _errors(_sync(spy))
         assert any(e.error_code == BAD_ACCESS and e.major_code == ext.opcode
                    for e in errors), errors
+
+
+XFIXES_QUERY_VERSION = 0
+XFIXES_CREATE_REGION = 5
+XFIXES_DESTROY_REGION = 10
+XFIXES_SET_REGION = 11
+
+
+def _xfixes(conn):
+    ext = conn.query_extension(Extension.XFIXES)
+    assert ext, "XFIXES not available"
+    conn.send_request(struct.pack("<BBHII", ext.opcode, XFIXES_QUERY_VERSION, 3, 5, 0))
+    _sync(conn)
+    return ext.opcode
+
+
+def _create_region(conn, opcode):
+    region = conn.alloc_id()
+    conn.send_request(struct.pack("<BBHIhhHH", opcode, XFIXES_CREATE_REGION, 4,
+                                  region, 0, 0, 8, 8))
+    return region
+
+
+class TestNamespaceOwnResources:
+    """Confined clients use requests on objects of their own that GL
+    stacks depend on; the resource hook still keeps other namespaces'
+    objects out of reach."""
+
+    def test_sandbox_manages_own_regions(self, xserver):
+        conn = _connect(xserver, SANDBOX_COOKIE)
+        opcode = _xfixes(conn)
+        region = _create_region(conn, opcode)
+        conn.send_request(struct.pack("<BBHIhhHH", opcode, XFIXES_SET_REGION, 4,
+                                      region, 1, 1, 4, 4))
+        conn.send_request(struct.pack("<BBHI", opcode, XFIXES_DESTROY_REGION, 2, region))
+        assert _errors(_sync(conn)) == []
+
+    def test_sandbox_cannot_destroy_foreign_region(self, xserver):
+        root = _connect(xserver, ROOT_COOKIE)
+        region = _create_region(root, _xfixes(root))
+        assert _errors(_sync(root)) == []
+
+        spy = _connect(xserver, SANDBOX_COOKIE)
+        opcode = _xfixes(spy)
+        spy.send_request(struct.pack("<BBHI", opcode, XFIXES_DESTROY_REGION, 2, region))
+        assert _errors(_sync(spy)), "confined client destroyed another namespace's region"
+
+    def test_sandbox_uses_own_fences(self, xserver):
+        from proto import sync
+
+        conn = _connect(xserver, SANDBOX_COOKIE)
+        ext = conn.query_extension(Extension.SYNC)
+        assert ext, "SYNC not available"
+        conn.send_request(sync.InitializeRequest(opcode=ext.opcode))
+        pixmap = conn.create_pixmap(16, 16)
+        fence = conn.alloc_id()
+        conn.send_request(sync.CreateFenceRequest(opcode=ext.opcode, drawable=pixmap,
+                                                  fence_id=fence))
+        for minor in (sync.SyncTriggerFence, sync.SyncResetFence):
+            conn.send_request(struct.pack("<BBHI", ext.opcode, minor, 2, fence))
+        conn.send_request(sync.DestroyFenceRequest(opcode=ext.opcode, fence_id=fence))
+        errors = [e for e in _sync(conn) if isinstance(e, X11Error)]
+        assert errors == [], errors

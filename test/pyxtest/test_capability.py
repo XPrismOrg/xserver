@@ -715,6 +715,16 @@ class TestExtensions:
         assert "XVideo" not in seen
         assert seen <= self.REVIEWED
 
+    def test_allow_extension_does_not_reopen_blacklisted_requests(self, xserver):
+        """XVideo's opcode is fixed: a confined client that knows it must
+        still be refused, whatever allow-extension says."""
+        ext = _connect(xserver, ROOT_COOKIE).query_extension("XVideo")
+        if ext is None:
+            pytest.skip("XVideo not available")
+        errors = _errors_of(_connect(xserver, SANDBOX_COOKIE),
+                            struct.pack("<BBH", ext.opcode, 0, 1))  # QueryExtension
+        assert 10 in errors, errors  # BadAccess
+
     def test_unconfined(self, xserver):
         seen = _extensions(_connect(xserver, ROOT_COOKIE))
         assert {"XTEST", "RECORD", "X-NAMESPACE", "XVideo"} <= seen

@@ -92,10 +92,38 @@ void hookExtDispatch(CallbackListPtr *pcbl, void *unused, void *calldata)
         case EXTENSION_MAJOR_XFIXES:
             switch (client->minorOp) {
                 case X_XFixesQueryVersion:
-                case X_XFixesCreateRegion:
                 case X_XFixesSetCursorName:
+                case X_XFixesGetCursorName:
                 case X_XFixesSelectSelectionInput:
                     goto pass;
+                /* regions are the client's own; the windows, GCs and
+                   pictures they come from or go to are checked by the
+                   resource hook. Mesa's DRI2 and Vulkan WSI create, set
+                   and destroy them. */
+                case X_XFixesCreateRegion:
+                case X_XFixesCreateRegionFromBitmap:
+                case X_XFixesCreateRegionFromWindow:
+                case X_XFixesCreateRegionFromGC:
+                case X_XFixesCreateRegionFromPicture:
+                case X_XFixesDestroyRegion:
+                case X_XFixesSetRegion:
+                case X_XFixesCopyRegion:
+                case X_XFixesUnionRegion:
+                case X_XFixesIntersectRegion:
+                case X_XFixesSubtractRegion:
+                case X_XFixesInvertRegion:
+                case X_XFixesTranslateRegion:
+                case X_XFixesRegionExtents:
+                case X_XFixesFetchRegion:
+                case X_XFixesExpandRegion:
+                case X_XFixesSetGCClipRegion:
+                case X_XFixesSetPictureClipRegion:
+                    goto pass;
+                /* the same as SHAPE */
+                case X_XFixesSetWindowShapeRegion:
+                    if (subj->ns->allowShape)
+                        goto pass;
+                    goto reject;
             }
             XNS_HOOK_LOG("BLOCKED unhandled XFIXES call: %s\n", param->ext->name);
             goto reject;
@@ -108,6 +136,16 @@ void hookExtDispatch(CallbackListPtr *pcbl, void *unused, void *calldata)
                 case X_SyncInitialize:
                 case X_SyncSetCounter:
                     goto pass;
+                /* fences are looked up through the resource hook; Mesa's
+                   DRI3 loader triggers them and waits on the shared
+                   memory fence, so refusing these hangs GL clients */
+                case X_SyncCreateFence:
+                case X_SyncTriggerFence:
+                case X_SyncResetFence:
+                case X_SyncDestroyFence:
+                case X_SyncQueryFence:
+                case X_SyncAwaitFence:
+                    goto pass;
             }
             XNS_HOOK_LOG("REJECT unhandled SYNC call: %s\n", param->ext->name);
             goto reject;
@@ -117,6 +155,9 @@ void hookExtDispatch(CallbackListPtr *pcbl, void *unused, void *calldata)
         case EXTENSION_MAJOR_MIT_SCREEN_SAVER:
         case EXTENSION_MAJOR_RECORD:
         case EXTENSION_MAJOR_SECURITY:
+        case EXTENSION_MAJOR_XVIDEO:
+            /* as in hookExtAccess(): allow-extension can't reopen these,
+               and their opcodes are fixed, so hiding them isn't enough */
             goto reject;
         break;
 

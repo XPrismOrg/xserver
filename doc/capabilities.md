@@ -262,7 +262,9 @@ the first group of the table.
 | XTEST | Hidden, unless `input.inject` or an inject scope | Injected input; see Scoped automation |
 | SHAPE, XInputExtension, XKEYBOARD | By the namespace's `allow` flags; XKB and XI's reads always | Xnamespace's own rules; the keyboard state is the focused client's |
 | X-NAMESPACE | Hidden | Namespace management, for unconfined clients only |
-| Composite, Damage, Render, MIT-SHM, Present, DRI2, DRI3, GLX, DOUBLE-BUFFER, Sync, XFIXES | Visible | They reach other clients' windows only through the resource hooks; copies with inferiors need `capture.window` |
+| Composite, Damage, Render, MIT-SHM, Present, DRI2, DRI3, GLX, DOUBLE-BUFFER | Visible | They reach other clients' windows only through the resource hooks; copies with inferiors need `capture.window` |
+| Sync | Visible; creating, setting and destroying counters, and fences; not the system counters, alarms or client priorities | Its objects are looked up through the resource hooks |
+| XFIXES | Visible; regions, cursor names and selection input (`SetWindowShapeRegion` as SHAPE), not cursor images, barriers or save sets | Cursor images show other clients' cursors; barriers trap the pointer for the whole session |
 | RANDR | Visible; changes need `display.configure` | |
 | DPMS | Visible; `SetTimeouts`, `Enable`, `Disable`, `ForceLevel` need `display.configure` | Turning the monitors off, or blanking off |
 | XFree86-VidModeExtension | Visible; mode, viewport and gamma changes need `display.configure` | |
