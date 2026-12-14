@@ -94,8 +94,11 @@ jobs:
                       __BUILD/test/piglit-results/*/summary
                       __BUILD/test/piglit-results/*/long-summary
 
-    # The unit and protocol tests again, with AddressSanitizer and
-    # UndefinedBehaviorSanitizer: the first memory error fails the job.
+    # The whole test suite again, with AddressSanitizer and
+    # UndefinedBehaviorSanitizer: the first memory error or undefined
+    # behaviour fails the job. XTS and piglit skip here (their checkouts
+    # are only known to the prereq step). XSERVER_ASAN=1 also runs the
+    # pyxtest cases marked "asan", whose bugs only show when ASan aborts.
     sanitizers:
         runs-on: ubuntu-latest
         timeout-minutes: 90
@@ -103,6 +106,7 @@ jobs:
             MESON_ARGS: -Dprefix=/usr -Dxephyr=true -Dxorg=true -Dxvfb=true -Db_sanitize=address,undefined
             ASAN_OPTIONS: detect_leaks=0:log_path=/tmp/san
             UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1:log_path=/tmp/san
+            XSERVER_ASAN: 1
             LIBGL_ALWAYS_SOFTWARE: 1
         steps:
             - uses: actions/checkout@v6
@@ -118,7 +122,7 @@ jobs:
             - name: build
               run: .github/scripts/meson-build.sh
             - name: test
-              run: meson test -C "$MESON_BUILDDIR" --suite unit --suite pyxtest --timeout-multiplier 4 --print-errorlogs
+              run: meson test -C "$MESON_BUILDDIR" --timeout-multiplier 4 --print-errorlogs
             # the servers' own output goes to temporary files
             - name: sanitizer reports
               if: failure()
