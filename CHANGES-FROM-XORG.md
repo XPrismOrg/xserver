@@ -298,6 +298,17 @@ X.Org Server:
 | xfree86 | `ServerLayout` options, `OutputClass` `HotplugDriver`, empty `-configdir` | e72d90b93, 9b6e980db, 7fd772a77, 4384a2760 |
 | man pages | Markup, typos and module path | 4955f953b, ca240aea1 |
 | tests | A crashed unit test was reported as passing | 8cd96d573 |
+| tests | `simple-xinit` could wait forever on a server that died early or did not exit | c25615111 |
+| dix | A selection filter's veto of `SelectionClear` was ignored | e39f2f3cd |
+| dix, SYNC, DRI3 | Client requests aborted the server when memory ran out | 8fd9dc518 |
+| os | Removing an XDM-AUTHORIZATION-1 cookie dropped the cookies in front of it | fda5854bd |
+| os | `SYSLOG_IDENT` longer than 4 KiB overflowed a buffer | 2a9b9d37a |
+| GLX | A client repeating an extension in `glXClientInfo` overflowed the heap | 22689a5c7 |
+| XKB | Seven modifiers written as C names overflowed a 64-byte buffer | 68fa180d9 |
+| Xi | Device names over 255 bytes garbled `ListInputDevices` | ce1db8218 |
+| SYNC | 64-bit values were composed with undefined signed shifts | dc36788c1 |
+| xfree86 | The EDID range quirk used a descriptor after its stack copy was gone | 8e0e02d7c |
+| xfree86 | The SBus PROM path could overflow its 4 KiB buffer | 8f19b8fb1 |
 
 ### Platforms, testing and releases
 
@@ -305,8 +316,8 @@ X.Org Server:
   macOS and Windows are no longer supported.
 - **CI:** every push builds and tests on Linux (the full suite,
   including piglit, the X Test Suite and a
-  virtual KMS device; the unit and protocol tests also under
-  AddressSanitizer and UndefinedBehaviorSanitizer). FreeBSD, NetBSD and
+  virtual KMS device; the whole suite but piglit and the X Test Suite
+  also under AddressSanitizer and UndefinedBehaviorSanitizer). FreeBSD, NetBSD and
   DragonFly BSD build Xorg and Xvfb and run native unit tests. All four
   BSD jobs, including OpenBSD, run the Python protocol tests on Xvfb.
 - **Tests:** every security check has a test that is shown to fail when

@@ -31,6 +31,16 @@ release of that month, with `.PP` added for patch releases (`26.11.01.01`).
 
 ## Screenshots
 
+![Xfce on XPrism with two namespaces: a terminal with the server's details, vkcube on an NVIDIA GPU, the XPrism logo in 3D, glxgears, a terminal in a sandbox namespace that is refused access to the other windows, and the Wayland terminal foot](doc/screenshots/xprism-desktop.png)
+
+*Xfce on a development build after 26.12.02, on Xvfb, captured by the
+server itself. The session runs in the root namespace; the terminal in
+the middle runs in a namespace called `sandbox` and is refused any look
+at the other windows. vkcube renders with Vulkan on an NVIDIA GPU,
+glxgears and the [3D logo](doc/logo/3d) with OpenGL (in software, as
+Xvfb has no DRI3), and foot is a Wayland application shown as an X
+window by [WX11](wx11/README.md).*
+
 ![Xfce 4.20 on XPrism: a terminal with the server's details, vkcube on an NVIDIA GPU, glxgears on an AMD GPU, the XPrism logo, Thunar, and the Wayland terminal foot](doc/screenshots/xfce.png)
 
 *Xfce 4.20 on XPrism on a laptop panel, captured from the display
@@ -38,6 +48,13 @@ hardware (kmsgrab), not from the X server. glxgears renders on the AMD
 iGPU that drives the panel, vkcube on the NVIDIA GPU through PRIME, and
 foot is a Wayland application shown as an X window by
 [WX11](wx11/README.md). xfwm4 manages the windows.*
+
+<p align="center">
+  <img src="doc/logo/3d/xprism-3d.gif" alt="The XPrism mark in 3D, spinning" width="300">
+</p>
+
+*The mark in 3D: [doc/logo/3d](doc/logo/3d) has the model and a
+spinning OpenGL viewer.*
 
 ## Features
 
@@ -137,7 +154,7 @@ git clone https://github.com/XPrismOrg/xserver.git
 cd xserver
 meson setup build -Dxvfb=true
 ninja -C build
-(cd wx11 && cargo build --release)   # WX11, optional
+(cd wx11 && cargo build --release)   # WX11, optional: Rust and libxkbcommon
 ```
 
 Run the test suite with:
@@ -215,8 +232,8 @@ The current version is **26.12.02**.
 
 Every push is built and tested in CI. On Linux this is the full test
 suite: XPrism's own tests,
-piglit, the X Test Suite, and display tests on a virtual KMS device. The unit and protocol tests also run under
-AddressSanitizer and UndefinedBehaviorSanitizer. The
+piglit, the X Test Suite, and display tests on a virtual KMS device. The whole suite, but for piglit and the X Test
+Suite, also runs under AddressSanitizer and UndefinedBehaviorSanitizer. The
 BSD jobs run the protocol tests on Xvfb. Every security check has a test, which
 is shown to fail when the check is removed.
 
