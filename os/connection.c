@@ -385,8 +385,7 @@ AuthAudit(ClientPtr client, Bool letin,
     if (GetLocalClientCreds(client, &lcc) != -1) {
         int slen;               /* length written to client_uid_string */
 
-        strcpy(client_uid_string, " ( ");
-        slen = 3;
+        slen = snprintf(client_uid_string, sizeof(client_uid_string), " ( ");
 
         if (lcc->fieldsSet & LCC_UID_SET) {
             snprintf(client_uid_string + slen,

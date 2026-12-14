@@ -163,7 +163,8 @@ xf86getNextLine(void)
              * and trigger another read
              */
             if (pos != 0) {
-                strcpy(&configBuf[pos], "\n");
+                /* fgets() above left room for it */
+                snprintf(&configBuf[pos], configBufLen - pos, "\n");
                 ret = configBuf;
             }
             else
@@ -388,8 +389,7 @@ xf86getToken(const xf86ConfigSymTabRec * tab)
             }
             while ((c != '\"') && (c != '\n') && (c != '\r') && (c != '\0'));
             configRBuf[i] = '\0';
-            xf86_lex_val.str = calloc(1, strlen(configRBuf) + 1);
-            strcpy(xf86_lex_val.str, configRBuf);        /* private copy ! */
+            xf86_lex_val.str = strdup(configRBuf);        /* private copy ! */
             return XF86_TOKEN_STRING;
         }
 
@@ -551,7 +551,7 @@ xf86pathIsSafe(const char *path)
 							if (strlen((s)) + l > PATH_MAX) {		\
 								BAIL_OUT;						\
 							} else {							\
-								strcpy(result + l, (s));			\
+								memcpy(result + l, (s), strlen((s)) + 1);	\
 								l += strlen((s));					\
 							}									\
 						} while (0)
@@ -1044,7 +1044,8 @@ xf86addComment(char *cur, const char *add)
         len++;
 
     /* Allocate + 1 char for '\0' terminator. */
-    str = realloc(cur, curlen + len + 1);
+    const size_t total = curlen + len + 1;
+    str = realloc(cur, total);
     if (!str)
         return cur;
 
@@ -1054,9 +1055,7 @@ xf86addComment(char *cur, const char *add)
         cur[curlen++] = '\n';
     if (!iscomment)
         cur[curlen++] = '#';
-    strcpy(cur + curlen, add);
-    if (!endnewline)
-        strcat(cur, "\n");
+    snprintf(cur + curlen, total - curlen, "%s%s", add, endnewline ? "" : "\n");
 
     return cur;
 }

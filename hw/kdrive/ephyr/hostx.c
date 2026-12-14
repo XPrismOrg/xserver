@@ -679,8 +679,10 @@ hostx_init(void)
             class_len = strlen(ephyrResName) + 1 + strlen("Xephyr") + 1;
             char *class_hint = calloc(1, class_len);
             if (class_hint) {
-                strcpy(class_hint, ephyrResName);
-                strcpy(class_hint + strlen(ephyrResName) + 1, "Xephyr");
+                /* "name\0Xephyr\0", as WM_CLASS wants */
+                snprintf(class_hint, class_len, "%s", ephyrResName);
+                snprintf(class_hint + strlen(ephyrResName) + 1,
+                         class_len - strlen(ephyrResName) - 1, "Xephyr");
                 xcb_change_property(HostX.conn,
                                     XCB_PROP_MODE_REPLACE,
                                     scrpriv->win,

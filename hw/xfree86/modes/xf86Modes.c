@@ -292,9 +292,11 @@ xf86ModesEqual(const DisplayModeRec * pMode1, const DisplayModeRec * pMode2)
 static void
 add(char **p, const char *new)
 {
-    *p = XNFrealloc(*p, strlen(*p) + strlen(new) + 2);
-    strcat(*p, " ");
-    strcat(*p, new);
+    size_t len = strlen(*p), newlen = strlen(new);
+
+    *p = XNFrealloc(*p, len + newlen + 2);
+    (*p)[len] = ' ';
+    memcpy(*p + len + 1, new, newlen + 1);
 }
 
 /**

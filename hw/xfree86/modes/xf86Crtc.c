@@ -649,7 +649,7 @@ xf86OutputCreate(ScrnInfoPtr scrn,
     output->funcs = funcs;
     if (name) {
         output->name = (char *) (output + 1);
-        strcpy(output->name, name);
+        memcpy(output->name, name, strlen(name) + 1);  /* allocated with it */
     }
     output->subpixel_order = SubPixelUnknown;
     /*

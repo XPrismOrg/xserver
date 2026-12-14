@@ -334,9 +334,10 @@ configureDeviceSection(int screennum)
                     free(optname);
                     break;
                 }
-                p_e = ptr->dev_comment + strlen(ptr->dev_comment);
-                sprintf(p_e, "%s%-20s%s%s%s", prefix, optname, middle,
-                        opttype, suffix);
+                size_t used = strlen(ptr->dev_comment);
+                p_e = ptr->dev_comment + used;
+                snprintf(p_e, len - used, "%s%-20s%s%s%s", prefix, optname, middle,
+                         opttype, suffix);
                 free(optname);
             }
         }
@@ -481,7 +482,8 @@ handle_detailed_input(struct detailed_monitor_section *det_mon, void *data)
                                      strlen((char *) (det_mon->section.name)) +
                                      1);
         assert(ptr->mon_modelname);
-        strcpy(ptr->mon_modelname, (char *) (det_mon->section.name));
+        memcpy(ptr->mon_modelname, det_mon->section.name,
+               strlen((char *) det_mon->section.name) + 1);
         break;
     case DS_RANGES:
         ptr->mon_hsync[ptr->mon_n_hsync].lo = det_mon->section.ranges.min_h;
@@ -539,7 +541,8 @@ configureDDCMonitorSection(int screennum)
             if ((ptr->mon_comment =
                  realloc(ptr->mon_comment,
                          len + strlen(displaySize_string) + 1))) {
-                strcpy(ptr->mon_comment + len, displaySize_string);
+                memcpy(ptr->mon_comment + len, displaySize_string,
+                       strlen(displaySize_string) + 1);
             }
         }
     }

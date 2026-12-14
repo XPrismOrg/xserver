@@ -288,7 +288,7 @@ open_hw(const char *dev)
             char buf[] = "/dev/dri/cardxx";
 
             for (i = 0; i < 32; i++) {
-                sprintf(buf, "/dev/dri/card%d", i);
+                snprintf(buf, sizeof(buf), "/dev/dri/card%d", i);
 
                 if ((fd = ms_try_open(buf)) >= 0) {
                     uint64_t check_dumb = 0;

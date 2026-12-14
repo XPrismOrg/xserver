@@ -108,16 +108,18 @@ xf86parseFilesSection(XF86ConfFilesPtr ptr)
             }
             else {
                 i = strlen(ptr->file_fontpath) + strlen(str) + 1;
-                if (ptr->file_fontpath[strlen(ptr->file_fontpath) - 1] != ',') {
+                size_t cur = strlen(ptr->file_fontpath);
+                if (cur && ptr->file_fontpath[cur - 1] != ',') {
                     i++;
                     j = TRUE;
                 }
             }
             ptr->file_fontpath = realloc(ptr->file_fontpath, i);
             assert(ptr->file_fontpath);
-            if (j)
-                strcat(ptr->file_fontpath, ",");
-            strcat(ptr->file_fontpath, str);
+            {
+                size_t used = strlen(ptr->file_fontpath);
+                snprintf(ptr->file_fontpath + used, i - used, "%s%s", j ? "," : "", str);
+            }
             free(xf86_lex_val.str);
             break;
         case MODULEPATH:
@@ -133,18 +135,18 @@ xf86parseFilesSection(XF86ConfFilesPtr ptr)
             }
             else {
                 k = strlen(ptr->file_modulepath) + strlen(str) + 1;
-                if (ptr->file_modulepath[strlen(ptr->file_modulepath) - 1] !=
-                    ',') {
+                size_t cur = strlen(ptr->file_modulepath);
+                if (cur && ptr->file_modulepath[cur - 1] != ',') {
                     k++;
                     l = TRUE;
                 }
             }
             ptr->file_modulepath = realloc(ptr->file_modulepath, k);
             assert(ptr->file_modulepath);
-            if (l)
-                strcat(ptr->file_modulepath, ",");
-
-            strcat(ptr->file_modulepath, str);
+            {
+                size_t used = strlen(ptr->file_modulepath);
+                snprintf(ptr->file_modulepath + used, k - used, "%s%s", l ? "," : "", str);
+            }
             free(xf86_lex_val.str);
             break;
         case LOGFILEPATH:

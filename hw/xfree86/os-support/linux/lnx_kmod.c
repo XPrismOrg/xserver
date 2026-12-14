@@ -54,7 +54,7 @@ xf86LoadKernelModule(const char *modName)
 
     if (mpPath[0] == 0) {
         /* we failed to get the path from the system, use a default */
-        strcpy(mpPath, "/sbin/modprobe");
+        snprintf(mpPath, sizeof(mpPath), "/sbin/modprobe");
     }
 
     /* now fork/exec the modprobe command */

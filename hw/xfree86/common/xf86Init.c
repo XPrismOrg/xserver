@@ -1290,7 +1290,7 @@ xf86LoadModules(const char **list, void **optlist)
 
         /* Replace obsolete keyboard driver with kbd */
         if (!xf86NameCmp(name, "keyboard")) {
-            strcpy(name, "kbd");
+            memcpy(name, "kbd", sizeof("kbd"));    /* shorter than "keyboard" */
         }
 
         if (optlist)

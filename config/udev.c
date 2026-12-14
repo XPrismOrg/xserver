@@ -197,9 +197,9 @@ device_added(struct udev_device *udev_device)
     input_options = input_option_new(input_options, "name", name);
     input_options = input_option_new(input_options, "path", path);
     input_options = input_option_new(input_options, "device", path);
-    sprintf(buf, "%u", major(devnum));
+    snprintf(buf, sizeof(buf), "%u", major(devnum));
     input_options = input_option_new(input_options, "major", buf);
-    sprintf(buf, "%u", minor(devnum));
+    snprintf(buf, sizeof(buf), "%u", minor(devnum));
     input_options = input_option_new(input_options, "minor", buf);
     if (path)
         attrs.device = strdup(path);
@@ -528,10 +528,8 @@ config_udev_get_fallback_bus_id(struct udev_device *udev_device)
         return NULL;
 
     sysname = udev_device_get_sysname(udev_device);
-    busid = XNFalloc(strlen(sysname) + 5);
-    busid[0] = '\0';
-    strcat(busid, "pci:");
-    strcat(busid, sysname);
+    if (asprintf(&busid, "pci:%s", sysname) == -1)
+        return NULL;
 
     return busid;
 }

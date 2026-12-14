@@ -107,9 +107,7 @@ AppendToList(const char *s, const char ***list, int *lines)
     for (p = strtok(str, "\n"); p; p = strtok(NULL, "\n")) {
         (*lines)++;
         *list = XNFreallocarray(*list, *lines + 1, sizeof(**list));
-        newstr = XNFalloc(strlen(p) + 2);
-        strcpy(newstr, p);
-        strcat(newstr, "\n");
+        XNFasprintf(&newstr, "%s\n", p);
         (*list)[*lines - 1] = newstr;
         (*list)[*lines] = NULL;
     }
