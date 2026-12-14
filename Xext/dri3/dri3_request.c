@@ -326,10 +326,12 @@ proc_dri3_get_supported_modifiers(ClientPtr client)
     CARD64 *screen_modifiers = NULL;
     CARD32 nwindowmodifiers = 0;
     CARD32 nscreenmodifiers = 0;
-    dri3_get_supported_modifiers(pScreen, &window->drawable,
-                                 stuff->depth, stuff->bpp,
-                                 &nwindowmodifiers, &window_modifiers,
-                                 &nscreenmodifiers, &screen_modifiers);
+    /* no modifiers for this depth and bpp is an empty list, not an error */
+    if (dri3_get_supported_modifiers(pScreen, &window->drawable,
+                                     stuff->depth, stuff->bpp,
+                                     &nwindowmodifiers, &window_modifiers,
+                                     &nscreenmodifiers, &screen_modifiers) == BadAlloc)
+        return BadAlloc;
 
     x_rpcbuf_t rpcbuf = { .swapped = client->swapped, .err_clear = TRUE };
     x_rpcbuf_write_CARD64s(&rpcbuf, window_modifiers, nwindowmodifiers);

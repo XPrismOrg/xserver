@@ -252,7 +252,9 @@ dri3_get_supported_modifiers(ScreenPtr screen, DrawablePtr drawable,
     }
 
     /* copy the screen mods so we can return an owned allocation */
-    CARD64 *screen_mods = XNFalloc(screen_format->num_modifiers * sizeof(CARD64));
+    CARD64 *screen_mods = calloc(screen_format->num_modifiers, sizeof(CARD64));
+    if (!screen_mods)
+        return BadAlloc;
     memcpy(screen_mods, screen_format->modifiers,
            screen_format->num_modifiers * sizeof(CARD64));
 
