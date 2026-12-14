@@ -61,6 +61,7 @@ SOFTWARE.
 #include "dix/devices_priv.h"
 #include "dix/dix_priv.h"
 #include "dix/input_priv.h"
+#include "os/mathx_priv.h"
 #include "dix/request_priv.h"
 #include "dix/rpcbuf_priv.h"
 #include "handlers.h"
@@ -88,7 +89,7 @@ SizeDeviceInfo(DeviceIntPtr d, int *namesize, int *size)
 
     *namesize += 1;
     if (d->name)
-        *namesize += strlen(d->name);
+        *namesize += MIN(strlen(d->name), 255);   /* see CopyDeviceName() */
     if (d->key != NULL)
         *size += sizeof(xKeyInfo);
     if (d->button != NULL)
@@ -116,9 +117,13 @@ CopyDeviceName(char **namebuf, const char *name)
     char *nameptr = *namebuf;
 
     if (name) {
-        *nameptr++ = strlen(name);
-        strcpy(nameptr, name);
-        *namebuf += (strlen(name) + 1);
+        /* the length is one byte on the wire: longer names are cut, so
+           the length matches what follows */
+        size_t len = MIN(strlen(name), 255);
+
+        *nameptr++ = len;
+        memcpy(nameptr, name, len);
+        *namebuf += len + 1;
     }
     else {
         *nameptr++ = 0;
