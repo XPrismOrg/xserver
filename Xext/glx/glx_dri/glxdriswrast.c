@@ -97,7 +97,8 @@ __glXDRIdrawableSwapBuffers(ClientPtr client, __GLXdrawable * drawable)
     __GLXDRIdrawable *private = (__GLXDRIdrawable *) drawable;
     const __DRIcoreExtension *core = private->screen->core;
 
-    (*core->swapBuffers) (private->driDrawable);
+    if (private->driDrawable)   /* none: the client renders directly */
+        (*core->swapBuffers) (private->driDrawable);
 
     return TRUE;
 }
@@ -110,7 +111,7 @@ __glXDRIdrawableCopySubBuffer(__GLXdrawable * basePrivate,
     const __DRIcopySubBufferExtension *copySubBuffer =
         private->screen->copySubBuffer;
 
-    if (copySubBuffer)
+    if (copySubBuffer && private->driDrawable)
         (*copySubBuffer->copySubBuffer) (private->driDrawable, x, y, w, h);
 }
 
@@ -133,6 +134,8 @@ __glXDRIcontextMakeCurrent(__GLXcontext * baseContext)
     __GLXDRIdrawable *read = (__GLXDRIdrawable *) baseContext->readPriv;
     __GLXDRIscreen *screen = (__GLXDRIscreen *) context->base.pGlxScreen;
 
+    if (!draw->driDrawable || !read->driDrawable)
+        return FALSE;
     return (*screen->core->bindContext) (context->driContext,
                                          draw->driDrawable, read->driDrawable);
 }
@@ -168,6 +171,8 @@ __glXDRIbindTexImage(__GLXcontext * baseContext,
 
     if (texBuffer == NULL)
         return Success;
+    if (drawable->driDrawable == NULL)
+        return BadMatch;
 
 #if __DRI_TEX_BUFFER_VERSION >= 2
     if (texBuffer->base.version >= 2 && texBuffer->setTexBuffer2 != NULL) {
@@ -268,14 +273,13 @@ __glXDRIscreenCreateDrawable(ClientPtr client,
     private->base.swapBuffers = __glXDRIdrawableSwapBuffers;
     private->base.copySubBuffer = __glXDRIdrawableCopySubBuffer;
 
+    /* Mesa's server-side driver (the "dril" stub, since Mesa 24.1) makes
+     * no drawables: it serves only direct-rendering clients, which render
+     * on their own. The GLX drawable is still needed for them, so keep it
+     * without one; the uses above check for that. */
     private->driDrawable =
         (*driScreen->swrast->createNewDrawable) (driScreen->driScreen,
                                                  config->driConfig, private);
-    if (private->driDrawable == NULL) {
-        __glXDrawableRelease(&private->base);
-        free(private);
-        return NULL;
-    }
 
     return &private->base;
 }
