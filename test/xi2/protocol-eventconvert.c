@@ -40,6 +40,11 @@
 
 #include "protocol-common.h"
 
+/* move a field's single set bit up by one, ending at 0 past the top bit;
+   shifting the signed fields themselves would overflow */
+#define WALK_BIT(field) \
+    ((field) = (__typeof__(field)) ((unsigned long long) (field) << 1))
+
 static void
 test_values_XIRawEvent(RawDeviceEvent *in, xXIRawEvent * out, BOOL swap)
 {
@@ -1125,51 +1130,51 @@ test_convert_XIBarrierEvent(void)
     in.deviceid = 1;
     while(in.deviceid & 0xFFFF) {
         test_XIBarrierEvent(&in);
-        in.deviceid <<= 1;
+        WALK_BIT(in.deviceid);
     }
     in.deviceid = 0;
 
     in.sourceid = 1;
     while(in.sourceid & 0xFFFF) {
         test_XIBarrierEvent(&in);
-        in.sourceid <<= 1;
+        WALK_BIT(in.sourceid);
     }
     in.sourceid = 0;
 
     in.flags = 1;
     while(in.flags) {
         test_XIBarrierEvent(&in);
-        in.flags <<= 1;
+        WALK_BIT(in.flags);
     }
 
     in.barrierid = 1;
     while(in.barrierid) {
         test_XIBarrierEvent(&in);
-        in.barrierid <<= 1;
+        WALK_BIT(in.barrierid);
     }
 
     in.dt = 1;
     while(in.dt) {
         test_XIBarrierEvent(&in);
-        in.dt <<= 1;
+        WALK_BIT(in.dt);
     }
 
     in.event_id = 1;
     while(in.event_id) {
         test_XIBarrierEvent(&in);
-        in.event_id <<= 1;
+        WALK_BIT(in.event_id);
     }
 
     in.window = 1;
     while(in.window) {
         test_XIBarrierEvent(&in);
-        in.window <<= 1;
+        WALK_BIT(in.window);
     }
 
     in.root = 1;
     while(in.root) {
         test_XIBarrierEvent(&in);
-        in.root <<= 1;
+        WALK_BIT(in.root);
     }
 
     /* pseudo-random 16 bit numbers */

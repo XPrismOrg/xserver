@@ -99,7 +99,7 @@ compute_expected_damage(struct test_setup *setup)
     for (int i = 0; i < setup->width * setup->height; i++) {
         assert(setup->start_drawable_contents);
         if (results[i] != setup->start_drawable_contents[i]) {
-            setup->expected[i / 32] |= 1 << (i % 32);
+            setup->expected[i / 32] |= 1u << (i % 32);
             any_modified_pixels = true;
         }
     }
@@ -122,7 +122,7 @@ damage_event_handle(struct test_setup *setup,
     for (int y = rect->y; y < rect->y + rect->height; y++) {
         for (int x = rect->x; x < rect->x + rect->width; x++) {
             int bit = y * setup->width + x;
-            setup->damaged[bit / 32] |= 1 << (bit % 32);
+            setup->damaged[bit / 32] |= 1u << (bit % 32);
         }
     }
 
@@ -226,8 +226,8 @@ damage_test(struct test_setup *setup,
     collect_damage(setup);
 
     for (int bit = 0; bit < setup->width * setup->height; bit++) {
-        if ((expected[bit / 32] & (1 << bit %  32)) &&
-            !(damaged[bit / 32] & (1 << bit %  32))) {
+        if ((expected[bit / 32] & (1u << bit % 32)) &&
+            !(damaged[bit / 32] & (1u << bit % 32))) {
             fprintf(stderr, "  fail: %s(): Damage report missed %d, %d\n",
                     name, bit % setup->width, bit / setup->width);
             return false;

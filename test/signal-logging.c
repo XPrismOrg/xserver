@@ -332,7 +332,7 @@ static void logging_format(void)
         if (i == 0)
             i = 1;
         else
-            i <<= 1;
+            i = (int) ((unsigned int) i << 1);     /* reaches INT_MIN without signed overflow */
     } while(i > INT_MIN);
 
     li = 0;
@@ -361,7 +361,7 @@ static void logging_format(void)
         if (li == 0)
             li = 1;
         else
-            li <<= 1;
+            li = (long) ((unsigned long) li << 1);  /* reaches LONG_MIN without signed overflow */
     } while(li > LONG_MIN);
 
 
