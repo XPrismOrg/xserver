@@ -359,3 +359,65 @@ class TestGlxMakeCurrent:
             "Server crashed - use-after-free in CommonMakeCurrent "
             "due to GlxAllocContextTag realloc (ZDI-CAN-30561)"
         )
+
+
+X_GLX_CLIENT_INFO = 20
+X_GLSOP_GET_STRING = 129
+GL_EXTENSIONS = 0x1F03
+
+
+class TestGLXExtensionStringIntersection:
+    """GetString(GL_EXTENSIONS) on an indirect context returns the client's
+    extensions (from ClientInfo) that the server has too."""
+
+    @pytest.fixture
+    def xserver_args(self):
+        return ["+iglx"]
+
+    def _indirect_context(self, xclient, opcode):
+        ctx_id = xclient.alloc_id()
+        xclient.send_request(glx.CreateContextRequest(
+            opcode=opcode, context_id=ctx_id, visual=xclient.root_visual,
+            screen=0, share_list=0, is_direct=0).to_bytes())
+        xclient.send_request(glx.MakeCurrentRequest(
+            opcode=opcode, drawable=xclient.root_window, context_id=ctx_id,
+            old_context_tag=0).to_bytes())
+        resp = xclient.recv_response(timeout=5.0)
+        if not isinstance(resp, X11Reply):
+            pytest.skip("no indirect GLX context on this server")
+        return struct.unpack_from("<I", resp.data, 8)[0]
+
+    def _get_extensions(self, xclient, opcode, tag):
+        xclient.send_request(struct.pack("<BBHII", opcode, X_GLSOP_GET_STRING, 3,
+                                         tag, GL_EXTENSIONS))
+        resp = xclient.recv_response(timeout=5.0)
+        assert isinstance(resp, X11Reply), resp
+        n = struct.unpack_from("<I", resp.data, 12)[0]
+        return resp.data[32:32 + n].rstrip(b"\0").decode()
+
+    @pytest.mark.asan
+    def test_repeated_client_extension_stays_in_bounds(self, xserver, glx_xclient):
+        """The result buffer was sized for the shorter of the two lists,
+        but a token was appended once for every time the longer one
+        repeated it: a client sending one extension many times overflowed
+        it."""
+        xclient, opcode = glx_xclient
+        tag = self._indirect_context(xclient, opcode)
+        self._client_info(xclient, opcode, self.COMMON)
+        offered = self._get_extensions(xclient, opcode, tag).split()
+        if not offered:
+            pytest.skip("none of the common GL extensions on the indirect context")
+
+        self._client_info(xclient, opcode, [offered[0]] * 200)
+        assert self._get_extensions(xclient, opcode, tag).split() == [offered[0]]
+        assert xserver.is_alive
+
+    COMMON = ["GL_ARB_multitexture", "GL_EXT_blend_color", "GL_EXT_texture_object",
+              "GL_ARB_texture_env_add", "GL_EXT_vertex_array", "GL_ARB_imaging",
+              "GL_EXT_texture3D", "GL_EXT_blend_minmax"]
+
+    def _client_info(self, xclient, opcode, names):
+        s = " ".join(names).encode() + b"\0"
+        xclient.send_request(struct.pack("<BBHIII", opcode, X_GLX_CLIENT_INFO,
+                                         4 + (len(s) + 3) // 4, 1, 4, len(s))
+                             + s + b"\0" * (-len(s) % 4))

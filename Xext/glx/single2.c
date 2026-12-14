@@ -256,7 +256,7 @@ __glXDisp_Finish(__GLXclientState * cl, GLbyte * pc)
 static char *
 __glXcombine_strings(const char *cext_string, const char *sext_string)
 {
-    size_t clen, slen;
+    size_t clen, slen, size, used = 0;
     char *combo_string, *token, *s1;
     const char *s2, *end;
 
@@ -274,19 +274,16 @@ __glXcombine_strings(const char *cext_string, const char *sext_string)
     clen = strlen(cext_string);
     slen = strlen(sext_string);
     if (clen > slen) {
-        combo_string = (char *) calloc(1, slen + 2);
-        s1 = (char *) calloc(1, slen + 2);
-        if (s1)
-            strcpy(s1, sext_string);
+        size = slen + 2;
+        s1 = strdup(sext_string);
         s2 = cext_string;
     }
     else {
-        combo_string = (char *) calloc(1, clen + 2);
-        s1 = (char *) calloc(1, clen + 2);
-        if (s1)
-            strcpy(s1, cext_string);
+        size = clen + 2;
+        s1 = strdup(cext_string);
         s2 = sext_string;
     }
+    combo_string = calloc(1, size);
     if (!combo_string || !s1) {
         free(combo_string);
         free(s1);
@@ -308,9 +305,14 @@ __glXcombine_strings(const char *cext_string, const char *sext_string)
         while (p < end) {
             size_t n = strcspn(p, SEPARATOR);
 
+            /* once per token of the shorter string, however often the
+               longer one (the client's, maybe) repeats it: that keeps
+               the result within the shorter string's size */
             if ((strlen(token) == n) && (strncmp(token, p, n) == 0)) {
-                combo_string = strcat(combo_string, token);
-                combo_string = strcat(combo_string, SEPARATOR);
+                int r = snprintf(combo_string + used, size - used, "%s" SEPARATOR, token);
+                if (r > 0 && (size_t) r < size - used)
+                    used += r;
+                break;
             }
             p += (n + 1);
         }
