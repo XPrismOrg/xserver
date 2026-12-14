@@ -362,3 +362,53 @@ class TestNamespaceListener:
         assert isinstance(err, X11Error) and err.error_code == BAD_VALUE
         # the server must still be usable afterwards
         assert _client_namespace(manager, opcode, manager) == "root"
+
+
+X_XNS_CREATE_NAMESPACE = 2
+X_XNS_ADD_AUTH_TOKEN = 6
+XNS_DELETE_FAIL_IF_BUSY = 0
+SESSION_COOKIE = bytes.fromhex("33333333333333333333333333333333")
+
+
+def _xauth_entry(name, data):
+    """One FamilyWild entry of an Xauthority file"""
+    def field(b):
+        return struct.pack(">H", len(b)) + b
+    return struct.pack(">H", 0xFFFF) + field(b"") + field(b"") + field(name) + field(data)
+
+
+def _xns_ok(conn, request):
+    conn.send_request(request)
+    r = _reply(conn)
+    assert not isinstance(r, X11Error), r
+
+
+class TestSharedAuthorization:
+    """A namespace token for a cookie the server already had from its
+    -auth file must not revoke that cookie when the token goes away:
+    that would lock the whole session out."""
+
+    @pytest.fixture
+    def xserver_args(self, tmp_path):
+        conf = tmp_path / "ns.conf"
+        conf.write_text(f"auth {COOKIE_PROTO.decode()} {ROOT_COOKIE.hex()}\n")
+        auth = tmp_path / "Xauthority"
+        auth.write_bytes(_xauth_entry(COOKIE_PROTO, SESSION_COOKIE))
+        return ["-namespace", str(conf), "-auth", str(auth)]
+
+    def test_session_cookie_survives_namespace_delete(self, xserver):
+        RawX11Connection(xserver.display_num, auth=(COOKIE_PROTO, SESSION_COOKIE)).close()
+
+        mgr, opcode = _manager(xserver)
+        name = b"borrower"
+        _xns_ok(mgr, struct.pack("<BBHIIHH", opcode, X_XNS_CREATE_NAMESPACE,
+                                 4 + len(_pad(name)) // 4, 0, 0, len(name), 0) + _pad(name))
+        body = _pad(name) + _pad(COOKIE_PROTO) + _pad(SESSION_COOKIE)
+        _xns_ok(mgr, struct.pack("<BBHHHHH", opcode, X_XNS_ADD_AUTH_TOKEN,
+                                 3 + len(body) // 4, len(name), len(COOKIE_PROTO),
+                                 len(SESSION_COOKIE), 0) + body)
+        _xns_ok(mgr, struct.pack("<BBHBxH", opcode, X_XNS_DELETE_NAMESPACE,
+                                 2 + len(_pad(name)) // 4, XNS_DELETE_FAIL_IF_BUSY,
+                                 len(name)) + _pad(name))
+
+        RawX11Connection(xserver.display_num, auth=(COOKIE_PROTO, SESSION_COOKIE)).close()
