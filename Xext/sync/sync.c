@@ -139,6 +139,15 @@ SyncCheckWarnIsCounter(const SyncObject * pSync, const char *warning)
     return TRUE;
 }
 
+/* a 64-bit value from its protocol halves. Shifting the signed high half
+ * directly is undefined for negative values (and for unsigned ones with
+ * the top bit set), so compose it unsigned. */
+static inline int64_t
+SyncValue64(uint32_t hi, uint32_t lo)
+{
+    return (int64_t) (((uint64_t) hi << 32) | lo);
+}
+
 /*  Each counter maintains a simple linked list of triggers that are
  *  interested in the counter.  The two functions below are used to
  *  delete and add triggers on this list.
@@ -883,7 +892,7 @@ SyncChangeAlarmAttributes(ClientPtr client, SyncAlarm * pAlarm, Mask mask,
 
         case XSyncCAValue:
             mask &= ~XSyncCAValue;
-            trigger.wait_value = ((int64_t)values[0] << 32) | values[1];
+            trigger.wait_value = SyncValue64(values[0], values[1]);
             values += 2;
             break;
 
@@ -895,7 +904,7 @@ SyncChangeAlarmAttributes(ClientPtr client, SyncAlarm * pAlarm, Mask mask,
 
         case XSyncCADelta:
             mask &= ~XSyncCADelta;
-            delta = ((int64_t)values[0] << 32) | values[1];
+            delta = SyncValue64(values[0], values[1]);
             values += 2;
             break;
 
@@ -1445,7 +1454,7 @@ ProcSyncCreateCounter(ClientPtr client)
 
     LEGAL_NEW_RESOURCE(stuff->cid, client);
 
-    initial = ((int64_t)stuff->initial_value_hi << 32) | stuff->initial_value_lo;
+    initial = SyncValue64(stuff->initial_value_hi, stuff->initial_value_lo);
 
     if (!SyncCreateCounter(client, stuff->cid, initial))
         return BadAlloc;
@@ -1475,7 +1484,7 @@ ProcSyncSetCounter(ClientPtr client)
         return BadAccess;
     }
 
-    newvalue = ((int64_t)stuff->value_hi << 32) | stuff->value_lo;
+    newvalue = SyncValue64(stuff->value_hi, stuff->value_lo);
     SyncChangeCounter(pCounter, newvalue);
     return Success;
 }
@@ -1503,7 +1512,7 @@ ProcSyncChangeCounter(ClientPtr client)
         return BadAccess;
     }
 
-    newvalue = (int64_t)stuff->value_hi << 32 | stuff->value_lo;
+    newvalue = SyncValue64(stuff->value_hi, stuff->value_lo);
     overflow = checked_int64_add(&newvalue, newvalue, pCounter->value);
     if (overflow) {
         /* XXX 64 bit value can't fit in 32 bits; do the best we can */
@@ -1642,8 +1651,7 @@ ProcSyncAwait(ClientPtr client)
         pAwait->trigger.pSync = NULL;
         pAwait->trigger.value_type = pProtocolWaitConds->value_type;
         pAwait->trigger.wait_value =
-            ((int64_t)pProtocolWaitConds->wait_value_hi << 32) |
-            pProtocolWaitConds->wait_value_lo;
+            SyncValue64(pProtocolWaitConds->wait_value_hi, pProtocolWaitConds->wait_value_lo);
         pAwait->trigger.test_type = pProtocolWaitConds->test_type;
 
         status = SyncInitTrigger(client, &pAwait->trigger,
@@ -1660,8 +1668,7 @@ ProcSyncAwait(ClientPtr client)
         pAwait->trigger.TriggerFired = SyncAwaitTriggerFired;
         pAwait->trigger.CounterDestroyed = SyncAwaitTriggerFired;
         pAwait->event_threshold =
-            ((int64_t) pProtocolWaitConds->event_threshold_hi << 32) |
-            pProtocolWaitConds->event_threshold_lo;
+            SyncValue64(pProtocolWaitConds->event_threshold_hi, pProtocolWaitConds->event_threshold_lo);
 
         pAwait->pHeader = &pAwaitUnion->header;
         pAwaitUnion->header.num_waitconditions++;
@@ -2225,7 +2232,7 @@ static void GetTime(void)
     if (millis < (Now & 0xffffffff))
         maxis++;
 
-    Now = ((int64_t)maxis << 32) | millis;
+    Now = SyncValue64(maxis, millis);
 }
 
 /*
