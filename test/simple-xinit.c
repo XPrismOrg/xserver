@@ -26,15 +26,24 @@
 #include <X11/Xfuncproto.h>
 
 #include <errno.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
-static void
+/* How long the server may take to report its display, and to exit after
+ * SIGTERM. Past either, the test fails saying which, rather than hanging
+ * until the harness timeout kills it without a word. */
+#define STARTUP_TIMEOUT_SECONDS 120
+#define SHUTDOWN_TIMEOUT_SECONDS 30
+
+/* Returns false if the server had to be killed with SIGKILL. */
+static bool
 kill_server(int server_pid)
 {
     int ret = kill(server_pid, SIGTERM);
@@ -46,11 +55,24 @@ kill_server(int server_pid)
         exit(1);
     }
 
-    ret = waitpid(server_pid, &wstatus, 0);
-    if (ret < 0) {
-        fprintf(stderr, "Failed to wait for X to die: %s\n", strerror(errno));
-        exit(1);
+    for (int i = 0; i < SHUTDOWN_TIMEOUT_SECONDS * 10; i++) {
+        const struct timespec tick = { .tv_nsec = 100 * 1000 * 1000 };
+
+        ret = waitpid(server_pid, &wstatus, WNOHANG);
+        if (ret == server_pid)
+            return true;
+        if (ret < 0 && errno != EINTR) {
+            fprintf(stderr, "Failed to wait for X to die: %s\n", strerror(errno));
+            exit(1);
+        }
+        nanosleep(&tick, NULL);
     }
+
+    fprintf(stderr, "Server %d did not exit within %d seconds of SIGTERM, killing it\n",
+            server_pid, SHUTDOWN_TIMEOUT_SECONDS);
+    kill(server_pid, SIGKILL);
+    waitpid(server_pid, &wstatus, 0);
+    return false;
 }
 
 _X_NORETURN static void
@@ -76,6 +98,18 @@ handle_sigchld(int sig)
 static int
 start_server(char *const *server_args)
 {
+    /* Set the handler before forking: a server that died before it was set
+     * would leave get_display() waiting on a pipe whose write end we hold. */
+    struct sigaction sa;
+    sa.sa_handler = handle_sigchld;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART | SA_NOCLDSTOP;
+    if (sigaction(SIGCHLD, &sa, 0) == -1) {
+        fprintf(stderr, "Failed to set up signal handler: %s\n",
+                strerror(errno));
+        exit(1);
+    }
+
     int server_pid = fork();
 
     if (server_pid == -1) {
@@ -83,21 +117,11 @@ start_server(char *const *server_args)
         exit(1);
     } else if (server_pid != 0) {
         /* Continue along the main process that will exec the client. */
-
-        struct sigaction sa;
-        sa.sa_handler = handle_sigchld;
-        sigemptyset(&sa.sa_mask);
-        sa.sa_flags = SA_RESTART | SA_NOCLDSTOP;
-        if (sigaction(SIGCHLD, &sa, 0) == -1) {
-            fprintf(stderr, "Failed to set up signal handler: %s\n",
-                    strerror(errno));
-            exit(1);
-        }
-
         return server_pid;
     }
 
-    /* Execute the server.  This only returns if an error occurred. */
+    /* Execute the server, which gets the default SIGCHLD disposition back.
+     * This only returns if an error occurred. */
     execvp(server_args[0], server_args);
     fprintf(stderr, "Error starting the server: %s\n", strerror(errno));
     exit(1);
@@ -109,6 +133,17 @@ get_display(int displayfd)
 {
     char display_string[20];
     ssize_t ret;
+    struct pollfd pfd = { .fd = displayfd, .events = POLLIN };
+    int n;
+
+    do
+        n = poll(&pfd, 1, STARTUP_TIMEOUT_SECONDS * 1000);
+    while (n < 0 && errno == EINTR);
+    if (n == 0) {
+        fprintf(stderr, "Server did not report a display within %d seconds\n",
+                STARTUP_TIMEOUT_SECONDS);
+        return -1;
+    }
 
     ret = read(displayfd, display_string, sizeof(display_string) - 1);
     if (ret <= 0) {
@@ -261,8 +296,13 @@ main(int argc, char **argv)
     parse_args(argc, argv, &client_args, &server_args, server_displayfd);
     server_pid = start_server(server_args);
     display = get_display(displayfd_pipe[0]);
+    if (display < 0) {
+        kill_server(server_pid);
+        exit(1);
+    }
     ret = start_client(client_args, display);
-    kill_server(server_pid);
+    if (!kill_server(server_pid) && ret == 0)
+        ret = 1;
 
     exit(ret);
 }
