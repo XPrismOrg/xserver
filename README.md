@@ -28,14 +28,14 @@ adds the features below. [CHANGES-FROM-XORG.md](CHANGES-FROM-XORG.md)
 lists every difference from the X.Org Server, including what was
 removed.
 
-The current version is **26.12.02**. Versions are `YY.MM.NN`, the NNth
+The current version is **26.12.03**. Versions are `YY.MM.NN`, the NNth
 release of that month, with `.PP` added for patch releases (`26.11.01.01`).
 
 ## Screenshots
 
 ![Xfce on XPrism with two namespaces: a terminal with the server's details, vkcube on an NVIDIA GPU, the XPrism logo in 3D, glxgears, a terminal in a sandbox namespace that is refused access to the other windows, and the Wayland terminal foot](doc/screenshots/xprism-desktop.png)
 
-*Xfce on a development build after 26.12.02, on Xvfb, captured by the
+*Xfce on XPrism 26.12.03, on Xvfb, captured by the
 server itself. The session runs in the root namespace; the terminal in
 the middle runs in a namespace called `sandbox` and is refused any look
 at the other windows. vkcube renders with Vulkan on an NVIDIA GPU,
@@ -223,7 +223,7 @@ __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia glxinfo -B
 
 ## Status
 
-The current version is **26.12.02**.
+The current version is **26.12.03**.
 
 Every push is built and tested in CI. On Linux this is the full test
 suite: XPrism's own tests,
