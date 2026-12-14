@@ -1,8 +1,10 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="doc/logo/logo-dark.svg">
-    <img src="doc/logo/logo-light.svg" alt="XPrism" width="420">
+    <img src="doc/logo/logo-light.svg" alt="XPrism" width="420" align="middle">
   </picture>
+  &nbsp;&nbsp;
+  <a href="doc/logo/3d"><img src="doc/logo/3d/xprism-3d.gif" alt="The XPrism mark in 3D, spinning" width="120" align="middle"></a>
 </p>
 
 <p align="center">
@@ -48,13 +50,6 @@ hardware (kmsgrab), not from the X server. glxgears renders on the AMD
 iGPU that drives the panel, vkcube on the NVIDIA GPU through PRIME, and
 foot is a Wayland application shown as an X window by
 [WX11](wx11/README.md). xfwm4 manages the windows.*
-
-<p align="center">
-  <img src="doc/logo/3d/xprism-3d.gif" alt="The XPrism mark in 3D, spinning" width="300">
-</p>
-
-*The mark in 3D: [doc/logo/3d](doc/logo/3d) has the model and a
-spinning OpenGL viewer.*
 
 ## Features
 
