@@ -200,7 +200,6 @@ static inline void doLogSync(void) {
 static void initSyslog(void) {
 #ifdef CONFIG_SYSLOG
     static char buffer[4096];
-    strcpy(buffer, xorgSyslogIdent);
 
     snprintf(buffer, sizeof(buffer), "%s :%s", xorgSyslogIdent, (display ? display : "<>"));
 
