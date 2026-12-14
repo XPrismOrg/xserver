@@ -10,6 +10,7 @@ XID MitGenerateCookie(AuthGenCArgs);
 XID MitAddCookie(AuthAddCArgs);
 int MitFromID(AuthFromIDArgs);
 int MitRemoveCookie(AuthRemCArgs);
+XID MitFindCookie(AuthFindCArgs);
 int MitResetCookie(AuthRstCArgs);
 
 #endif /* _XSERVER_OS_MITAUTH_H */

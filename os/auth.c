@@ -62,6 +62,7 @@ struct protocol {
     AuthRstCFunc Reset;         /* delete all authorization data entries */
     AuthFromIDFunc FromID;      /* convert ID to cookie */
     AuthRemCFunc Remove;        /* remove a specific cookie */
+    AuthFindCFunc Find;         /* look a cookie up by its data */
     AuthGenCFunc Generate;
 };
 
@@ -73,6 +74,7 @@ static struct protocol protocols[] = {
         .Reset = MitResetCookie,
         .FromID = MitFromID,
         .Remove = MitRemoveCookie,
+        .Find = MitFindCookie,
         .Generate = MitGenerateCookie
     },
 #ifdef HASXDMAUTH
@@ -83,6 +85,7 @@ static struct protocol protocols[] = {
         .Reset = XdmResetCookie,
         .FromID = XdmFromID,
         .Remove = XdmRemoveCookie,
+        .Find = XdmFindCookie,
     },
 #endif
 };
@@ -259,6 +262,21 @@ RemoveAuthorization(unsigned short name_length,
             protocols[i].Remove) {
             return (*protocols[i].Remove) (data_length, data);
         }
+    }
+    return 0;
+}
+
+XID
+FindAuthorization(unsigned name_length, const char *name,
+                  unsigned data_length, const char *data)
+{
+    if (data_length > UINT16_MAX)
+        return 0;
+    for (int i = 0; i < NUM_AUTHORIZATION; i++) {
+        if (strlen(protocols[i].name) == name_length &&
+            memcmp(protocols[i].name, name, (int) name_length) == 0 &&
+            protocols[i].Find)
+            return protocols[i].Find(data_length, data);
     }
     return 0;
 }

@@ -238,6 +238,7 @@ if build_xorg
      'list_zeroinit.c',
      'misc.c',
      'peer_identity.c',
+     'auth.c',
      'pal.c',
      'sha1.c',
      'signal-logging.c',
