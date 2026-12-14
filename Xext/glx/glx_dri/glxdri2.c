@@ -202,7 +202,7 @@ __glXDRIdrawableSwapBuffers(ClientPtr client, __GLXdrawable * drawable)
     __GLXcontext *cx = lastGLContext;
     int status;
 
-    if (screen->flush) {
+    if (screen->flush && priv->driDrawable) {
         (*screen->flush->flush) (priv->driDrawable);
         (*screen->flush->invalidate) (priv->driDrawable);
     }
@@ -253,6 +253,8 @@ __glXDRIcontextMakeCurrent(__GLXcontext * baseContext)
     __GLXDRIdrawable *read = (__GLXDRIdrawable *) baseContext->readPriv;
     __GLXDRIscreen *screen = (__GLXDRIscreen *) context->base.pGlxScreen;
 
+    if (!draw->driDrawable || !read->driDrawable)
+        return FALSE;
     return (*screen->core->bindContext) (context->driContext,
                                          draw->driDrawable, read->driDrawable);
 }
@@ -309,6 +311,8 @@ __glXDRIbindTexImage(__GLXcontext * baseContext,
 
     if (texBuffer == NULL)
         return Success;
+    if (drawable->driDrawable == NULL)
+        return BadMatch;
 
     if (texBuffer->base.version >= 2 && texBuffer->setTexBuffer2 != NULL) {
         (*texBuffer->setTexBuffer2) (context->driContext,
@@ -625,15 +629,11 @@ __glXDRIscreenCreateDrawable(ClientPtr client,
         return NULL;
     }
 
+    /* none from Mesa's server-side stub (Mesa 24.1 and later): keep the
+     * GLX drawable for direct-rendering clients, see glxdriswrast.c */
     private->driDrawable =
         (*driScreen->dri2->createNewDrawable) (driScreen->driScreen,
                                                config->driConfig, private);
-    if (private->driDrawable == NULL) {
-        FreeResource(private->dri2_id, FALSE);
-        __glXDrawableRelease(&private->base);
-        free(private);
-        return NULL;
-    }
 
     return &private->base;
 }

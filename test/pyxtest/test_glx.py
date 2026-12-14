@@ -421,3 +421,93 @@ class TestGLXExtensionStringIntersection:
         xclient.send_request(struct.pack("<BBHIII", opcode, X_GLX_CLIENT_INFO,
                                          4 + (len(s) + 3) // 4, 1, 4, len(s))
                              + s + b"\0" * (-len(s) % 4))
+
+
+X_GLX_SWAP_BUFFERS = 11
+X_GLX_GET_FB_CONFIGS = 21
+X_GLX_CREATE_PIXMAP = 22
+X_GLX_DESTROY_PIXMAP = 23
+X_GLX_CREATE_PBUFFER = 27
+X_GLX_DESTROY_PBUFFER = 28
+X_GLX_GET_DRAWABLE_ATTRIBUTES = 29
+X_GLX_CREATE_WINDOW = 31
+X_GLX_DELETE_WINDOW = 32
+GLX_VISUAL_ID = 0x800B
+GLX_DRAWABLE_TYPE = 0x8010
+GLX_FBCONFIG_ID = 0x8013
+GLX_WINDOW_BIT, GLX_PIXMAP_BIT, GLX_PBUFFER_BIT = 1, 2, 4
+GLX_PBUFFER_HEIGHT = 0x8040
+GLX_PBUFFER_WIDTH = 0x8041
+
+
+class TestGLXDrawablesForDirectClients:
+    """GLX 1.3 windows, pixmaps and pbuffers, as direct-rendering clients
+    create them (GTK, compositors such as picom and xfwm4).
+
+    Mesa's server-side driver (the "dril" stub, since Mesa 24.1) creates no
+    DRI drawables, and returns NULL. The server refused the GLX drawable
+    then, with BadAlloc, so glXCreateWindow, glXCreatePixmap and
+    glXCreatePbuffer failed on every server using it."""
+
+    def _fbconfigs(self, xclient, opcode):
+        xclient.send_request(struct.pack("<BBHI", opcode, X_GLX_GET_FB_CONFIGS, 2, 0))
+        resp = xclient.recv_response(timeout=5.0)
+        assert isinstance(resp, X11Reply), resp
+        count, nattr = struct.unpack_from("<II", resp.data, 8)
+        configs = []
+        for i in range(count):
+            base = 32 + i * nattr * 8
+            pairs = struct.unpack_from(f"<{nattr * 2}I", resp.data, base)
+            configs.append(dict(zip(pairs[0::2], pairs[1::2])))
+        return configs
+
+    def _no_error(self, xclient, what):
+        errors = [r for r in xclient.flush_responses(timeout=0.5) if isinstance(r, X11Error)]
+        assert not errors, f"{what}: {errors}"
+
+    def test_create_window_pixmap_and_pbuffer(self, xserver, glx_xclient):
+        xclient, opcode = glx_xclient
+        configs = self._fbconfigs(xclient, opcode)
+        on_root = [c for c in configs if c.get(GLX_VISUAL_ID) == xclient.root_visual
+                   and c.get(GLX_DRAWABLE_TYPE, 0) & (GLX_WINDOW_BIT | GLX_PIXMAP_BIT)
+                   == (GLX_WINDOW_BIT | GLX_PIXMAP_BIT)]
+        pbuffer = [c for c in configs if c.get(GLX_DRAWABLE_TYPE, 0) & GLX_PBUFFER_BIT]
+        if not on_root:
+            pytest.skip("no fbconfig for windows and pixmaps on the root visual")
+        fbc = on_root[0][GLX_FBCONFIG_ID]
+
+        win = xclient.create_window(width=64, height=64)
+        glxwin = xclient.alloc_id()
+        xclient.send_request(struct.pack("<BBHIIIII", opcode, X_GLX_CREATE_WINDOW, 6,
+                                         0, fbc, win, glxwin, 0))
+        self._no_error(xclient, "glXCreateWindow")
+
+        pix = xclient.create_pixmap(width=64, height=64)
+        glxpix = xclient.alloc_id()
+        xclient.send_request(struct.pack("<BBHIIIII", opcode, X_GLX_CREATE_PIXMAP, 6,
+                                         0, fbc, pix, glxpix, 0))
+        self._no_error(xclient, "glXCreatePixmap")
+
+        if pbuffer:
+            pbuf = xclient.alloc_id()
+            xclient.send_request(struct.pack("<BBHIIIIIIII", opcode, X_GLX_CREATE_PBUFFER, 9,
+                                             0, pbuffer[0][GLX_FBCONFIG_ID], pbuf, 2,
+                                             GLX_PBUFFER_WIDTH, 32, GLX_PBUFFER_HEIGHT, 32))
+            self._no_error(xclient, "glXCreatePbuffer")
+
+        # the window is a GLX drawable now
+        xclient.send_request(struct.pack("<BBHI", opcode, X_GLX_GET_DRAWABLE_ATTRIBUTES, 2,
+                                         glxwin))
+        resp = xclient.recv_response(timeout=5.0)
+        assert isinstance(resp, X11Reply), resp
+
+        # a swap without a context on a drawable without a DRI drawable
+        xclient.send_request(struct.pack("<BBHII", opcode, X_GLX_SWAP_BUFFERS, 3, 0, glxwin))
+        xclient.flush_responses(timeout=0.5)
+
+        xclient.send_request(struct.pack("<BBHI", opcode, X_GLX_DELETE_WINDOW, 2, glxwin))
+        xclient.send_request(struct.pack("<BBHI", opcode, X_GLX_DESTROY_PIXMAP, 2, glxpix))
+        if pbuffer:
+            xclient.send_request(struct.pack("<BBHI", opcode, X_GLX_DESTROY_PBUFFER, 2, pbuf))
+        self._no_error(xclient, "destroying them")
+        assert xserver.is_alive
