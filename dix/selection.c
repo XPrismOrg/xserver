@@ -222,7 +222,7 @@ ProcSetSelectionOwner(ClientPtr client)
             .op = SELECTION_FILTER_EV_CLEAR,
         };
         CallCallbacks(&SelectionFilterCallback, &eventParam);
-        if (!param.skip) {
+        if (!eventParam.skip) {
             xEvent event = {
                 .u.selectionClear.time = time.milliseconds,
                 .u.selectionClear.window = eventParam.owner,
