@@ -9,6 +9,7 @@
 #include "include/dixstruct.h"
 #include "include/list.h"
 #include "include/privates.h"
+#include "include/os.h"
 #include "include/window.h"
 #include "include/windowstr.h"
 
@@ -152,7 +153,9 @@ static inline Bool XnsClientSameNS(struct XnamespaceClientPriv *p1, struct Xname
     return (p1->ns == p2->ns);
 }
 
-#define XNS_LOG(...) do { printf("XNS "); printf(__VA_ARGS__); } while (0)
+/* setup and per-client decisions: in the server log by default (verbosity 3),
+   not on stderr, so a busy session doesn't flood the journal */
+#define XNS_LOG(...) LogMessageVerb(X_INFO, 3, "XNS: " __VA_ARGS__)
 
 static inline Bool streq(const char *a, const char *b)
 {

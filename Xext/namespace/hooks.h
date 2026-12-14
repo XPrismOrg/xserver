@@ -5,17 +5,25 @@
 
 #include "dix/registry_priv.h"
 #include "include/misc.h"
+#include "os/log_priv.h"
 
 #include "namespace.h"
 
+/* per-request decisions: debug only (-logverbose 4). Hooks run on every
+   request across namespaces (a window manager reading a confined client's
+   properties, ...), so skip even the formatting unless it is wanted. */
+#define XNS_HOOK_VERB 4
 #define XNS_HOOK_LOG(...) do { \
-        printf("XNS [" HOOK_NAME "] (#%d@%d) {%s} <%s>: ", \
+        if (xorgLogVerbosity < XNS_HOOK_VERB && \
+            xorgLogFileVerbosity < XNS_HOOK_VERB) \
+            break; \
+        LogMessageVerb(X_INFO, XNS_HOOK_VERB, "XNS [" HOOK_NAME "] (#%d@%d) {%s} <%s>: ", \
             (client ? client->index : -1), \
             (client ? client->sequence : -1), \
             (subj ? (subj->ns ? subj->ns->name : "(no ns)") : "<no client>"), \
             LookupRequestName(client ? client->majorOp : 0, \
                               client ? client->minorOp : 0)); \
-        printf(__VA_ARGS__); \
+        LogMessageVerb(X_NONE, XNS_HOOK_VERB, __VA_ARGS__); \
     } while (0)
 
 #define XNS_HOOK_HEAD(t) \
