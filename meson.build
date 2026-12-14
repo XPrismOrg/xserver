@@ -1,7 +1,7 @@
 project('xserver', 'c',
         default_options: [
             'buildtype=debugoptimized',
-            'c_std=gnu99',
+            'c_std=gnu11',
             'warning_level=1',
         ],
         # YY.MM.NN, or YY.MM.NN.PP for a patch release: the NNth release
