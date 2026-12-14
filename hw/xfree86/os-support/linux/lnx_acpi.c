@@ -146,7 +146,7 @@ lnxACPIOpen(void)
     if ((fd = socket(AF_UNIX, SOCK_STREAM, 0)) > -1) {
         memset(&addr, 0, sizeof(addr));
         addr.sun_family = AF_UNIX;
-        strcpy(addr.sun_path, ACPI_SOCKET);
+        snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", ACPI_SOCKET);
         if ((r = connect(fd, (struct sockaddr *) &addr, sizeof(addr))) == -1) {
             if (!warned)
                 LogMessageVerb(X_WARNING, 3, "Open ACPI failed (%s) (%s)\n",

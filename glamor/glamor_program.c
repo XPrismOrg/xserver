@@ -182,12 +182,13 @@ add_var(char *cur, const char *add)
     if (!add)
         return cur;
 
-    new = realloc(cur, strlen(cur) + strlen(add) + 1);
+    size_t curlen = strlen(cur), addlen = strlen(add);
+    new = realloc(cur, curlen + addlen + 1);
     if (!new) {
         free(cur);
         return NULL;
     }
-    strcat(new, add);
+    memcpy(new + curlen, add, addlen + 1);
     return new;
 }
 

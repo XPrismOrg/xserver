@@ -183,10 +183,9 @@ xf86OpenConsole(void)
         if (xf86Info.consoleFd < 0) {
             char cons_drivers[80] = { 0, };
             for (i = 0; i < ARRAY_SIZE(console_drivers); i++) {
-                if (i) {
-                    strcat(cons_drivers, ", ");
-                }
-                strcat(cons_drivers, console_drivers[i].name);
+                size_t used = strlen(cons_drivers);
+                snprintf(cons_drivers + used, sizeof(cons_drivers) - used,
+                         "%s%s", i ? ", " : "", console_drivers[i].name);
             }
             FatalError
                 ("%s: No console driver found\n\tSupported drivers: %s\n\t%s",

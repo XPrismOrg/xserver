@@ -233,8 +233,10 @@ xf86ValidateFontPath(char *path)
         }
         if (out_pnt != tmp_path)
             *out_pnt++ = ',';
-        strcat(out_pnt, path_elem);
-        out_pnt += strlen(path_elem);
+        /* tmp_path holds the whole input path, which this is part of */
+        size_t elemlen = strlen(path_elem);
+        memcpy(out_pnt, path_elem, elemlen + 1);
+        out_pnt += elemlen;
     }
     return tmp_path;
 }
@@ -587,7 +589,7 @@ configFiles(XF86ConfFilesPtr fileconf)
     }
     /* copy last entry */
     *(temp_path++) = '\t';
-    strcpy(temp_path, start);
+    memcpy(temp_path, start, strlen(start) + 1);  /* counted in log_buf's size */
     LogMessageVerb(pathFrom, 1, "FontPath set to:\n%s\n", log_buf);
     free(log_buf);
 

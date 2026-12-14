@@ -582,7 +582,7 @@ xf86PrintEDID(xf86MonPtr m)
 
     for (i = 0; i < n; i += j) {
         for (j = 0; j < EDID_WIDTH; ++j) {
-            sprintf(&buf[j * 2], "%02x", m->rawData[i + j]);
+            snprintf(&buf[j * 2], sizeof(buf) - j * 2, "%02x", m->rawData[i + j]);
         }
         xf86DrvMsg(m->scrnIndex, X_INFO, "\t%s\n", buf);
     }

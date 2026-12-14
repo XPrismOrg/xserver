@@ -259,7 +259,7 @@ xorg_backtrace_frame(uintptr_t pc, int signo, void *arg)
         char signame[SIG2STR_MAX];
 
         if (sig2str(signo, signame) != 0) {
-            strcpy(signame, "unknown");
+            snprintf(signame, sizeof(signame), "unknown");
         }
 
         ErrorF("** Signal %u (%s)\n", signo, signame);

@@ -98,7 +98,7 @@ promGetProperty(const char *prop, int *lenp)
 {
     promOpio->oprom_size = MAX_VAL;
 
-    strcpy(promOpio->oprom_array, prop);
+    snprintf(promOpio->oprom_array, MAX_VAL, "%s", prop);
     if (ioctl(promFd, OPROMGETPROP, promOpio) < 0)
         return 0;
     if (lenp)
@@ -487,13 +487,15 @@ promGetReg(int type)
 }
 
 static int
-promWalkNode2Pathname(char *path, int parent, int node, int searchNode,
-                      int type)
+promWalkNode2Pathname(char *path, const char *end, int parent, int node,
+                      int searchNode, int type)
 {
     int nextnode;
     int len, ntype = type;
     char *prop, *p;
 
+    if (end - path < 2)
+        return 0;           /* no room for even "/" and a NUL */
     prop = promGetProperty("name", &len);
     *path = '/';
     if (!prop || len <= 0)
@@ -504,20 +506,18 @@ promWalkNode2Pathname(char *path, int parent, int node, int searchNode,
         ntype = PROM_NODE_EBUS;
     else if (!strcmp(prop, "pci") && !type)
         ntype = PROM_NODE_PCI;
-    strcpy(path + 1, prop);
     p = promGetReg(type);
-    if (*p)
-        strcat(path, p);
+    snprintf(path + 1, end - path - 1, "%s%s", prop, p);
     if (node == searchNode)
         return 1;
     nextnode = promGetChild(node);
     if (nextnode &&
-        promWalkNode2Pathname(strchr(path, 0), node, nextnode, searchNode,
+        promWalkNode2Pathname(strchr(path, 0), end, node, nextnode, searchNode,
                               ntype))
         return 1;
     nextnode = promGetSibling(node);
     if (nextnode &&
-        promWalkNode2Pathname(path, parent, nextnode, searchNode, type))
+        promWalkNode2Pathname(path, end, parent, nextnode, searchNode, type))
         return 1;
     return 0;
 }
@@ -527,11 +527,12 @@ sparcPromNode2Pathname(sbusPromNodePtr pnode)
 {
     if (!pnode->node)
         return NULL;
-    char *ret = calloc(1, 4096);
+    const size_t size = 4096;
+    char *ret = calloc(1, size);
     if (!ret)
         return NULL;
     if (promWalkNode2Pathname
-        (ret, promRootNode, promGetChild(promRootNode), pnode->node, 0))
+        (ret, ret + size, promRootNode, promGetChild(promRootNode), pnode->node, 0))
         return ret;
     free(ret);
     return NULL;
@@ -603,7 +604,7 @@ sparcPromPathname2Node(const char *pathName)
     char *name = calloc(1, i + 2);
     if (!name)
         return 0;
-    strcpy(name, pathName);
+    memcpy(name, pathName, i + 1);
     name[i + 1] = 0;
     if (name[0] != '/') {
         free(name);

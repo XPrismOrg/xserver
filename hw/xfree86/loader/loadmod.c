@@ -177,7 +177,7 @@ InitPathList(const char *path)
                 free(fullpath);
                 return NULL;
             }
-            strcpy(list[n], elem);
+            memcpy(list[n], elem, strlen(elem) + 1);
             if (addslash) {
                 list[n][len - 1] = '/';
                 list[n][len] = '\0';
@@ -454,9 +454,9 @@ _LoaderListDir(const char *subdir, const char **patternlist, int *saved_len)
                 fp++;
             }
             while ((dp = readdir(d))) {
-                if (dirlen + strlen(dp->d_name) > PATH_MAX)
-                    continue;
-                strcpy(fp, dp->d_name);
+                if (snprintf(fp, sizeof(buf) - dirlen, "%s", dp->d_name) >=
+                    (int) (sizeof(buf) - dirlen))
+                    continue;   /* too long for a path */
                 if (!(stat(buf, &stat_buf) == 0 && S_ISREG(stat_buf.st_mode)))
                     continue;
                 for (p = patterns; p->pattern; p++) {

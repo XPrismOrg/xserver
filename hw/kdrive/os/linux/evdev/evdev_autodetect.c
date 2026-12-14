@@ -39,7 +39,7 @@ FallbackEvdevCheck(void)
     char fallback_dev[] = "/dev/input/eventxx";
 
     for (int i = 0; i < NUM_FALLBACK_EVDEV; i++) {
-        sprintf(fallback_dev, EVDEV_FMT, i);
+        snprintf(fallback_dev, sizeof(fallback_dev), EVDEV_FMT, i);
         int fd = open(fallback_dev, O_RDWR);
         if (fd >= 0) {
             close(fd);
