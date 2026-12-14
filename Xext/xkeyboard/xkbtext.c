@@ -141,12 +141,10 @@ XkbVModIndexText(XkbDescPtr xkb, unsigned ndx, unsigned format)
     if (format == XkbCFile)
         len += 5;
     rtrn = tbGetBuffer(len);
-    if (format == XkbCFile) {
-        strcpy(rtrn, "vmod_");
-        strncpy(&rtrn[5], tmp, len - 5);
-    }
+    if (format == XkbCFile)
+        snprintf(rtrn, len, "vmod_%s", tmp);
     else
-        strncpy(rtrn, tmp, len);
+        snprintf(rtrn, len, "%s", tmp);
     return rtrn;
 }
 
@@ -195,10 +193,8 @@ XkbVModMaskText(XkbDescPtr xkb,
                         *str++ = '+';
                     len--;
                 }
-                if (format == XkbCFile)
-                    sprintf(str, "%sMask", tmp);
-                else
-                    strcpy(str, tmp);
+                snprintf(str, VMOD_BUFFER_SIZE - (str - buf), "%s%s", tmp,
+                         format == XkbCFile ? "Mask" : "");
                 str = &str[len - 1];
             }
         }
@@ -213,27 +209,9 @@ XkbVModMaskText(XkbDescPtr xkb,
     if (str)
         len += strlen(str) + (mm == NULL ? 0 : 1);
     rtrn = tbGetBuffer(len + 1);
-    rtrn[0] = '\0';
-
-    if (mm != NULL) {
-        i = strlen(mm);
-        if (i > len)
-            i = len;
-        strcpy(rtrn, mm);
-    }
-    else {
-        i = 0;
-    }
-    if (str != NULL) {
-        if (mm != NULL) {
-            if (format == XkbCFile)
-                strcat(rtrn, "|");
-            else
-                strcat(rtrn, "+");
-        }
-        strncat(rtrn, str, len - i);
-    }
-    rtrn[len] = '\0';
+    snprintf(rtrn, len + 1, "%s%s%s", mm ? mm : "",
+             (mm && str) ? (format == XkbCFile ? "|" : "+") : "",
+             str ? str : "");
     return rtrn;
 }
 
@@ -256,9 +234,9 @@ XkbModIndexText(unsigned ndx, unsigned format)
     }
     else {
         if (ndx < XkbNumModifiers)
-            strcpy(buf, modNames[ndx]);
+            snprintf(buf, sizeof(buf), "%s", modNames[ndx]);
         else if (ndx == XkbNoModifier)
-            strcpy(buf, "none");
+            snprintf(buf, sizeof(buf), "none");
         else
             snprintf(buf, sizeof(buf), "ILLEGAL_%02x", ndx);
     }
@@ -269,40 +247,22 @@ char *
 XkbModMaskText(unsigned mask, unsigned format)
 {
     register int i, bit;
-    char buf[64] = { 0 };
+    /* seven of the eight as C ("ShiftMask|LockMask|...|Mod4Mask") take 67 */
+    char buf[96] = { 0 };
     char *rtrn;
 
-    if ((mask & 0xff) == 0xff) {
-        if (format == XkbCFile)
-            strcpy(buf, "0xff");
-        else
-            strcpy(buf, "all");
-    }
-    else if ((mask & 0xff) == 0) {
-        if (format == XkbCFile)
-            strcpy(buf, "0");
-        else
-            strcpy(buf, "none");
-    }
+    if ((mask & 0xff) == 0xff)
+        snprintf(buf, sizeof(buf), "%s", format == XkbCFile ? "0xff" : "all");
+    else if ((mask & 0xff) == 0)
+        snprintf(buf, sizeof(buf), "%s", format == XkbCFile ? "0" : "none");
     else {
-        char *str = buf;
+        size_t n = 0;
 
-        buf[0] = '\0';
-        for (i = 0, bit = 1; i < XkbNumModifiers; i++, bit <<= 1) {
-            if (mask & bit) {
-                if (str != buf) {
-                    if (format == XkbCFile)
-                        *str++ = '|';
-                    else
-                        *str++ = '+';
-                }
-                strcpy(str, modNames[i]);
-                str = &str[strlen(str)];
-                if (format == XkbCFile) {
-                    strcpy(str, "Mask");
-                    str += 4;
-                }
-            }
+        for (i = 0, bit = 1; i < XkbNumModifiers && n < sizeof(buf); i++, bit <<= 1) {
+            if (mask & bit)
+                n += snprintf(buf + n, sizeof(buf) - n, "%s%s%s",
+                              n ? (format == XkbCFile ? "|" : "+") : "",
+                              modNames[i], format == XkbCFile ? "Mask" : "");
         }
     }
     rtrn = tbGetBufferString(buf);
@@ -320,35 +280,35 @@ XkbConfigText(unsigned config, unsigned format)
     buf = tbGetBuffer(bufsize);
     switch (config) {
     case XkmSemanticsFile:
-        strcpy(buf, "Semantics");
+        snprintf(buf, bufsize, "Semantics");
         break;
     case XkmLayoutFile:
-        strcpy(buf, "Layout");
+        snprintf(buf, bufsize, "Layout");
         break;
     case XkmKeymapFile:
-        strcpy(buf, "Keymap");
+        snprintf(buf, bufsize, "Keymap");
         break;
     case XkmGeometryFile:
     case XkmGeometryIndex:
-        strcpy(buf, "Geometry");
+        snprintf(buf, bufsize, "Geometry");
         break;
     case XkmTypesIndex:
-        strcpy(buf, "Types");
+        snprintf(buf, bufsize, "Types");
         break;
     case XkmCompatMapIndex:
-        strcpy(buf, "CompatMap");
+        snprintf(buf, bufsize, "CompatMap");
         break;
     case XkmSymbolsIndex:
-        strcpy(buf, "Symbols");
+        snprintf(buf, bufsize, "Symbols");
         break;
     case XkmIndicatorsIndex:
-        strcpy(buf, "Indicators");
+        snprintf(buf, bufsize, "Indicators");
         break;
     case XkmKeyNamesIndex:
-        strcpy(buf, "KeyNames");
+        snprintf(buf, bufsize, "KeyNames");
         break;
     case XkmVirtualModsIndex:
-        strcpy(buf, "VirtualMods");
+        snprintf(buf, bufsize, "VirtualMods");
         break;
     default:
         snprintf(buf, bufsize, "unknown(%d)", config);
@@ -365,7 +325,7 @@ XkbKeysymText(KeySym sym, unsigned format)
     static char buf[32] = { 0 };
 
     if (sym == NoSymbol)
-        strcpy(buf, "NoSymbol");
+        snprintf(buf, sizeof(buf), "NoSymbol");
     else
         snprintf(buf, sizeof(buf), "0x%lx", (long) sym);
     return buf;
@@ -456,7 +416,7 @@ XkbIMWhichStateMaskText(unsigned use_which, unsigned format)
 
     if (use_which == 0) {
         buf = tbGetBuffer(2);
-        strcpy(buf, "0");
+        snprintf(buf, 2, "0");
         return buf;
     }
     tmp = use_which & XkbIM_UseAnyMods;
@@ -517,10 +477,7 @@ XkbControlsMaskText(unsigned ctrls, unsigned format)
 
     if (ctrls == 0) {
         buf = tbGetBuffer(5);
-        if (format == XkbCFile)
-            strcpy(buf, "0");
-        else
-            strcpy(buf, "none");
+        snprintf(buf, 5, "%s", format == XkbCFile ? "0" : "none");
         return buf;
     }
     tmp = ctrls & XkbAllBooleanCtrlsMask;
@@ -532,7 +489,8 @@ XkbControlsMaskText(unsigned ctrls, unsigned format)
                 len += 7;
         }
     }
-    buf = tbGetBuffer(len + 1);
+    const int bufsize = len + 1;
+    buf = tbGetBuffer(bufsize);
     tmp = ctrls & XkbAllBooleanCtrlsMask;
     for (len = i = 0, bit = 1; tmp != 0; i++, bit <<= 1) {
         if (tmp & bit) {
@@ -540,13 +498,13 @@ XkbControlsMaskText(unsigned ctrls, unsigned format)
             if (format == XkbCFile) {
                 if (len != 0)
                     buf[len++] = '|';
-                sprintf(&buf[len], "Xkb%sMask", ctrlNames[i]);
+                snprintf(&buf[len], bufsize - len, "Xkb%sMask", ctrlNames[i]);
                 buf[len + 3] = toupper((unsigned char)buf[len + 3]);
             }
             else {
                 if (len != 0)
                     buf[len++] = '+';
-                sprintf(&buf[len], "%s", ctrlNames[i]);
+                snprintf(&buf[len], bufsize - len, "%s", ctrlNames[i]);
             }
             len += strlen(&buf[len]);
         }
@@ -613,10 +571,9 @@ XkbStringText(char *str, unsigned format)
                 *out++ = 'e';
             }
             else {
-                *out++ = '0';
-                sprintf(out, "%o", (unsigned char) *in);
-                while (*out != '\0')
-                    out++;
+                /* "\\0" and up to three octal digits: counted above */
+                out += snprintf(out, buf + len + 1 - out, "0%o",
+                                (unsigned char) *in);
             }
         }
     }
@@ -665,15 +622,15 @@ XkbDoodadTypeText(unsigned type, unsigned format)
         const int bufsize = 24;
         buf = tbGetBuffer(bufsize);
         if (type == XkbOutlineDoodad)
-            strcpy(buf, "XkbOutlineDoodad");
+            snprintf(buf, bufsize, "XkbOutlineDoodad");
         else if (type == XkbSolidDoodad)
-            strcpy(buf, "XkbSolidDoodad");
+            snprintf(buf, bufsize, "XkbSolidDoodad");
         else if (type == XkbTextDoodad)
-            strcpy(buf, "XkbTextDoodad");
+            snprintf(buf, bufsize, "XkbTextDoodad");
         else if (type == XkbIndicatorDoodad)
-            strcpy(buf, "XkbIndicatorDoodad");
+            snprintf(buf, bufsize, "XkbIndicatorDoodad");
         else if (type == XkbLogoDoodad)
-            strcpy(buf, "XkbLogoDoodad");
+            snprintf(buf, bufsize, "XkbLogoDoodad");
         else
             snprintf(buf, bufsize, "UnknownDoodad%d", type);
     }
@@ -681,15 +638,15 @@ XkbDoodadTypeText(unsigned type, unsigned format)
         const int bufsize = 12;
         buf = tbGetBuffer(bufsize);
         if (type == XkbOutlineDoodad)
-            strcpy(buf, "outline");
+            snprintf(buf, bufsize, "outline");
         else if (type == XkbSolidDoodad)
-            strcpy(buf, "solid");
+            snprintf(buf, bufsize, "solid");
         else if (type == XkbTextDoodad)
-            strcpy(buf, "text");
+            snprintf(buf, bufsize, "text");
         else if (type == XkbIndicatorDoodad)
-            strcpy(buf, "indicator");
+            snprintf(buf, bufsize, "indicator");
         else if (type == XkbLogoDoodad)
-            strcpy(buf, "logo");
+            snprintf(buf, bufsize, "logo");
         else
             snprintf(buf, bufsize, "unknown%d", type);
     }
@@ -739,7 +696,8 @@ TryCopyStr(char *to, const char *from, int *pLeft)
     if (*pLeft > 0) {
         len = strlen(from);
         if (len < ((*pLeft) - 3)) {
-            strcat(to, from);
+            /* fits: checked against the space left just above */
+            memcpy(to + strlen(to), from, len + 1);
             *pLeft -= len;
             return TRUE;
         }

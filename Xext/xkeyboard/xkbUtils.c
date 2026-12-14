@@ -1488,8 +1488,9 @@ _XkbCopyGeom(XkbDescPtr src, XkbDescPtr dst)
                             return FALSE;
                         dprop->value = tmp;
                     }
-                    strcpy(dprop->name, sprop->name);
-                    strcpy(dprop->value, sprop->value);
+                    /* both sized for these strings just above */
+                    memcpy(dprop->name, sprop->name, strlen(sprop->name) + 1);
+                    memcpy(dprop->value, sprop->value, strlen(sprop->value) + 1);
                 }
                 else {
                     dprop->name = Xstrdup(sprop->name);
@@ -1543,7 +1544,7 @@ _XkbCopyGeom(XkbDescPtr src, XkbDescPtr dst)
                             return FALSE;
                         dcolor->spec = tmp;
                     }
-                    strcpy(dcolor->spec, scolor->spec);
+                    memcpy(dcolor->spec, scolor->spec, strlen(scolor->spec) + 1);
                 }
                 else {
                     dcolor->spec = Xstrdup(scolor->spec);
@@ -1898,7 +1899,8 @@ _XkbCopyGeom(XkbDescPtr src, XkbDescPtr dst)
                 dst->geom->label_font = tmp;
             }
 
-            strcpy(dst->geom->label_font, src->geom->label_font);
+            memcpy(dst->geom->label_font, src->geom->label_font,
+                   strlen(src->geom->label_font) + 1);
             i = XkbGeomColorIndex(src->geom, src->geom->label_color);
             dst->geom->label_color = &(dst->geom->colors[i]);
             i = XkbGeomColorIndex(src->geom, src->geom->base_color);
