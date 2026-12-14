@@ -304,6 +304,7 @@ X.Org Server:
 | os | Removing an XDM-AUTHORIZATION-1 cookie dropped the cookies in front of it | fda5854bd |
 | os | `SYSLOG_IDENT` longer than 4 KiB overflowed a buffer | 2a9b9d37a |
 | GLX | A client repeating an extension in `glXClientInfo` overflowed the heap | 22689a5c7 |
+| GLX | GLX 1.3 windows, pixmaps and pbuffers failed with Mesa 24.1 and later, after X.Org's NULL checks were taken over | 784ecc5a7 |
 | XKB | Seven modifiers written as C names overflowed a 64-byte buffer | 68fa180d9 |
 | Xi | Device names over 255 bytes garbled `ListInputDevices` | ce1db8218 |
 | SYNC | 64-bit values were composed with undefined signed shifts | dc36788c1 |

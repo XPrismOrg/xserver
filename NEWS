@@ -1,7 +1,8 @@
-### xprism-xserver (next release)
+### xprism-xserver 26.12.03
 
 security: GLX: a client repeating an extension in glXClientInfo overflowed the server's heap (indirect GLX, +iglx)
 security: SYSLOG_IDENT longer than 4 KiB overflowed a buffer in the server
+GLX: glXCreateWindow, glXCreatePixmap and glXCreatePbuffer failed with BadAlloc with Mesa 24.1 and later (since 26.12.01): xfwm4's compositor exited on Xvfb, GLX compositors such as picom could not start
 Xnamespace: confined clients can use their own XFixes regions and SYNC fences, and SetWindowShapeRegion follows the SHAPE flag; XVideo stays refused even with allow-extension
 Xnamespace: removing a token no longer revokes a cookie it did not register, such as the session cookie from -auth
 Xnamespace: logs through the server log; the per-request messages only at -verbose 4

@@ -96,21 +96,20 @@ it), when shrunk or un-maximized, took the server down.
 
 **Fix:** fixed in 26.11.02 (b64bb71fd).
 
-## xfwm4 exits on Xvfb with a GLX BadAlloc
+## GLX compositors fail with a GLX BadAlloc
 
-**Seen:** on Xvfb (and Xephyr without `-glamor`), xfwm4 with its
-compositor exits at once: `BadAlloc` for `request_code 138 (GLX)
-minor_code 31`. Other programs that create GLX 1.3 windows, pixmaps or
-pbuffers fail the same way.
+**Seen:** xfwm4's compositor with GLX vsync exits at once, and GLX
+compositors such as picom's `glx` backend cannot start: `BadAlloc` for
+`request_code 138 (GLX)`, `minor_code 31` (`glXCreateWindow`) or `22`
+(`glXCreatePixmap`). Seen on Xvfb; Xorg uses the same code.
 
-**Cause:** with Mesa 26.3, the software GL driver these servers use
-refuses to create the server's side of a GLX drawable
-(`createNewDrawable` returns nothing). Clients that render directly, as
-glxgears does, are not affected; Xorg with glamor uses another path and
-is not affected either.
+**Cause:** since Mesa 24.1 the server's side of GLX is a stub that makes
+no DRI drawables, as clients render directly. From 26.12.01 XPrism took
+that as running out of memory and refused every GLX 1.3 window, pixmap
+and pbuffer.
 
-**Workaround:** start xfwm4 with `--vblank=off`, so its compositor does
-not use GLX. Not fixed yet.
+**Fix:** fixed in 26.12.03 (784ecc5a7). On older versions, start xfwm4
+with `--vblank=off` or use a compositor's `xrender` backend.
 
 ## Harmless warnings in the log
 
