@@ -39,7 +39,7 @@ static const int64_t some_values[] = {
 static int64_t
 pack_sync_value(xcb_sync_int64_t val)
 {
-    return ((int64_t)val.hi << 32) | val.lo;
+    return (int64_t) (((uint64_t) (uint32_t) val.hi << 32) | val.lo);
 }
 
 static int64_t
@@ -182,8 +182,7 @@ test_change_counter_overflow(xcb_connection_t *c)
         int64_t b = overflow_args[i].b;
         xcb_sync_query_counter_reply_t *reply =
             xcb_sync_query_counter_reply(c, queries[i], NULL);
-        int64_t value = (((int64_t)reply->counter_value.hi << 32) |
-                         reply->counter_value.lo);
+        int64_t value = pack_sync_value(reply->counter_value);
         int64_t expected_value = a;
 
         /* The change_counter should have thrown BadValue */
