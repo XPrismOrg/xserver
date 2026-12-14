@@ -96,7 +96,7 @@ OutputDirectory(char *outdir, size_t size)
         r = snprintf(outdir, size, "%s%s", directory, pathsep);
     if (r < 0 || r >= size) {
         assert(strlen("/tmp/") < size);
-        strcpy(outdir, "/tmp/");
+        snprintf(outdir, size, "/tmp/");
     }
 }
 
@@ -136,8 +136,7 @@ RunXkbComp(xkbcomp_buffer_callback callback, void *userdata)
     OutputDirectory(xkm_output_dir, sizeof(xkm_output_dir));
 
 #ifdef WIN32
-    strcpy(tmpname, Win32TempDir());
-    strcat(tmpname, "\\xkb_XXXXXX");
+    snprintf(tmpname, sizeof(tmpname), "%s\\xkb_XXXXXX", Win32TempDir());
     (void) mktemp(tmpname);
 #endif
 

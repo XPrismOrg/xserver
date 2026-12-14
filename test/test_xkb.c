@@ -31,6 +31,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <ctype.h>
 #include <unistd.h>
 #include <math.h>
@@ -43,6 +44,7 @@
 #include "include/misc.h"
 #include "Xext/xkeyboard/xkbsrv_priv.h"
 #include "Xext/xkeyboard/xkbgeom_priv.h"
+#include "Xext/xkeyboard/xkbtext_priv.h"
 
 #include "inputstr.h"
 #include "opaque.h"
@@ -184,10 +186,30 @@ xkb_set_get_rules_test(void)
     XkbFreeRMLVOSet(&rmlvo_backup, FALSE);
 }
 
+/* the text forms the server writes for xkbcomp, longest cases included */
+static void
+xkb_text_test(void)
+{
+    assert(strcmp(XkbModMaskText(0x7f, XkbCFile),
+                  "ShiftMask|LockMask|ControlMask|Mod1Mask|Mod2Mask|Mod3Mask|Mod4Mask") == 0);
+    assert(strcmp(XkbModMaskText(0x05, XkbXKBFile), "Shift+Control") == 0);
+    assert(strcmp(XkbModMaskText(0xff, XkbXKBFile), "all") == 0);
+    assert(strcmp(XkbModMaskText(0, XkbCFile), "0") == 0);
+
+    assert(strcmp(XkbControlsMaskText(XkbRepeatKeysMask | XkbSlowKeysMask, XkbCFile),
+                  "XkbRepeatKeysMask|XkbSlowKeysMask") == 0);
+    assert(strcmp(XkbControlsMaskText(XkbRepeatKeysMask | XkbSlowKeysMask, XkbXKBFile),
+                  "repeatKeys+slowKeys") == 0);
+
+    char raw[] = { 'a', '\n', '\001', '\377', 'b', '\0' };
+    assert(strcmp(XkbStringText(raw, XkbXKBFile), "a\\n\\01\\0377b") == 0);
+}
+
 const testfunc_t*
 xkb_test(void)
 {
     static const testfunc_t testfuncs[] = {
+        xkb_text_test,
         xkb_set_get_rules_test,
         xkb_get_rules_test,
         xkb_set_rules_test,

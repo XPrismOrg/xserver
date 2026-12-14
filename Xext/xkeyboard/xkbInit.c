@@ -164,31 +164,11 @@ XkbWriteRulesProp(void)
         return TRUE;
     }
     out = 0;
-    if (XkbRulesUsed) {
-        strcpy(&pval[out], XkbRulesUsed);
-        out += strlen(XkbRulesUsed);
-    }
-    pval[out++] = '\0';
-    if (XkbModelUsed) {
-        strcpy(&pval[out], XkbModelUsed);
-        out += strlen(XkbModelUsed);
-    }
-    pval[out++] = '\0';
-    if (XkbLayoutUsed) {
-        strcpy(&pval[out], XkbLayoutUsed);
-        out += strlen(XkbLayoutUsed);
-    }
-    pval[out++] = '\0';
-    if (XkbVariantUsed) {
-        strcpy(&pval[out], XkbVariantUsed);
-        out += strlen(XkbVariantUsed);
-    }
-    pval[out++] = '\0';
-    if (XkbOptionsUsed) {
-        strcpy(&pval[out], XkbOptionsUsed);
-        out += strlen(XkbOptionsUsed);
-    }
-    pval[out++] = '\0';
+    const char *const parts[] = {
+        XkbRulesUsed, XkbModelUsed, XkbLayoutUsed, XkbVariantUsed, XkbOptionsUsed
+    };
+    for (int i = 0; i < ARRAY_SIZE(parts) && out < len; i++)
+        out += snprintf(&pval[out], len - out, "%s", parts[i] ? parts[i] : "") + 1;
     if (out != len) {
         ErrorF("[xkb] Internal Error! bad size (%d!=%d) for _XKB_RULES_NAMES\n",
                out, len);

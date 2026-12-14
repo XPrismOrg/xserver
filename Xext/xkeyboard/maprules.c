@@ -485,12 +485,12 @@ _Concat(char *str1, const char *str2)
 {
     if ((!str1) || (!str2))
         return str1;
-    int len = strlen(str1) + strlen(str2) + 1;
-    char *tmp = realloc(str1, len);
+    size_t len1 = strlen(str1), len2 = strlen(str2);
+    char *tmp = realloc(str1, len1 + len2 + 1);
     if (!tmp)
         return str1;
 
-    strcat(tmp, str2);
+    memcpy(tmp + len1, str2, len2 + 1);
     return tmp;
 }
 
@@ -792,6 +792,9 @@ XkbRF_SubstituteVars(char *name, XkbRF_MultiDefsPtr mdefs)
         str = index(&str[0], '%');
     }
     name = calloc(1, len + 1);
+    if (!name)
+        return orig;        /* unexpanded, rather than a NULL to write to */
+    char *const end = name + len + 1;
     str = orig;
     outstr = name;
     while (*str != '\0') {
@@ -819,16 +822,14 @@ XkbRF_SubstituteVars(char *name, XkbRF_MultiDefsPtr mdefs)
             if ((*var == 'l') && mdefs->layout[ndx] && *mdefs->layout[ndx]) {
                 if (pfx)
                     *outstr++ = pfx;
-                strcpy(outstr, mdefs->layout[ndx]);
-                outstr += strlen(mdefs->layout[ndx]);
+                outstr += snprintf(outstr, end - outstr, "%s", mdefs->layout[ndx]);
                 if (sfx)
                     *outstr++ = sfx;
             }
             else if ((*var == 'm') && (mdefs->model)) {
                 if (pfx)
                     *outstr++ = pfx;
-                strcpy(outstr, mdefs->model);
-                outstr += strlen(mdefs->model);
+                outstr += snprintf(outstr, end - outstr, "%s", mdefs->model);
                 if (sfx)
                     *outstr++ = sfx;
             }
@@ -836,8 +837,7 @@ XkbRF_SubstituteVars(char *name, XkbRF_MultiDefsPtr mdefs)
                      *mdefs->variant[ndx]) {
                 if (pfx)
                     *outstr++ = pfx;
-                strcpy(outstr, mdefs->variant[ndx]);
-                outstr += strlen(mdefs->variant[ndx]);
+                outstr += snprintf(outstr, end - outstr, "%s", mdefs->variant[ndx]);
                 if (sfx)
                     *outstr++ = sfx;
             }
