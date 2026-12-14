@@ -324,10 +324,14 @@ trivially parseable despite three variable-length fields.)
     (empty ack)
 ```
 
-Calls `RemoveAuthorization()` and unlinks the token. Removing a token does
-not disconnect clients already authenticated with it (standard X
-authorization semantics); it only prevents future connections from using
-it. `BadMatch` if the handle does not belong to the named namespace;
+Unlinks the token and, if adding the token registered the authorization,
+calls `RemoveAuthorization()`. Removing a token does not disconnect clients
+already authenticated with it (standard X authorization semantics); it only
+prevents future connections from using it. An authorization the server
+already had when the token was added, such as one from the `-auth` file,
+stays valid, so deleting a namespace can't lock the session out; its
+clients then go back to the `anon` namespace. The same applies when a
+namespace is deleted. `BadMatch` if the handle does not belong to the named namespace;
 `BadAccess` for a built-in namespace; `BadName` if no such namespace.
 
 ### 6.8 ListAuthTokens

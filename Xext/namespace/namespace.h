@@ -18,6 +18,9 @@ struct auth_token {
     char *authTokenData;
     size_t authTokenLen;
     XID authId;
+    Bool ownsAuth;              /* registered by this token: revoke it with
+                                   the token. FALSE for one the server
+                                   already knew (e.g. the -auth file's) */
     CARD32 handle;              /* per-namespace token handle */
 };
 

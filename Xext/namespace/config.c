@@ -354,6 +354,10 @@ int XnsAddToken(struct Xnamespace *ns, const char *proto, size_t protolen,
     }
     memcpy(t->authTokenData, data, datalen);
 
+    /* AddAuthorization() hands back the entry the server already has for
+       the same data; such a one isn't ours to revoke later */
+    t->ownsAuth = !FindAuthorization((unsigned int) protolen, t->authProto,
+                                     (unsigned int) datalen, t->authTokenData);
     t->authId = AddAuthorization((unsigned int) protolen, t->authProto,
                                  (unsigned int) datalen, t->authTokenData);
     if (!t->authId || XnsFindByAuthId(t->authId)) {
@@ -542,7 +546,7 @@ struct Xnamespace *XnsCreate(const char *name, size_t namelen,
  */
 static void freeToken(struct auth_token *at)
 {
-    if (at->authId)
+    if (at->authId && at->ownsAuth)
         RemoveAuthorization(at->authProto ? (unsigned short) strlen(at->authProto) : 0,
                             at->authProto,
                             (unsigned short) at->authTokenLen, at->authTokenData);
