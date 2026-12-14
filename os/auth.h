@@ -28,6 +28,10 @@ typedef XID (*AuthGenCFunc) (AuthGenCArgs);
 #define AuthRemCArgs unsigned short data_length, const char *data
 typedef int (*AuthRemCFunc) (AuthRemCArgs);
 
+/* the ID of the entry holding exactly this data, or 0 */
+#define AuthFindCArgs unsigned short data_length, const char *data
+typedef XID (*AuthFindCFunc) (AuthFindCArgs);
+
 #define AuthRstCArgs void
 typedef int (*AuthRstCFunc) (AuthRstCArgs);
 
@@ -77,6 +81,12 @@ void ResetAuthorization(void);
 int RemoveAuthorization(unsigned short name_length,
                         const char *name,
                         unsigned short data_length, const char *data);
+
+/* the ID of an authorization already registered with this data, or 0 */
+XID FindAuthorization(unsigned int name_length,
+                      const char *name,
+                      unsigned int data_length,
+                      const char *data);
 
 int AddAuthorization(unsigned int name_length,
                      const char *name,

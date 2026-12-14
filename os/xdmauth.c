@@ -434,10 +434,9 @@ XdmFromID(XID id, unsigned short *data_lenp, char **datap)
     return 0;
 }
 
-int
-XdmRemoveCookie(unsigned short data_length, const char *data)
+static XdmAuthorizationPtr *
+XdmFindCookiePtr(unsigned short data_length, const char *data)
 {
-    XdmAuthorizationPtr auth;
     XdmAuthKeyPtr key_bits, rho_bits;
 
     switch (data_length) {
@@ -452,17 +451,35 @@ XdmRemoveCookie(unsigned short data_length, const char *data)
         break;
 #endif
     default:
+        return NULL;
+    }
+    for (XdmAuthorizationPtr *link = &xdmAuth; *link; link = &(*link)->next) {
+        if (XdmcpCompareKeys(rho_bits, &(*link)->rho) &&
+            XdmcpCompareKeys(key_bits, &(*link)->key))
+            return link;
+    }
+    return NULL;
+}
+
+XID
+XdmFindCookie(unsigned short data_length, const char *data)
+{
+    XdmAuthorizationPtr *link = XdmFindCookiePtr(data_length, data);
+
+    return link ? (*link)->id : 0;
+}
+
+int
+XdmRemoveCookie(unsigned short data_length, const char *data)
+{
+    XdmAuthorizationPtr *link = XdmFindCookiePtr(data_length, data);
+
+    if (!link)
         return 0;
-    }
-    for (auth = xdmAuth; auth; auth = auth->next) {
-        if (XdmcpCompareKeys(rho_bits, &auth->rho) &&
-            XdmcpCompareKeys(key_bits, &auth->key)) {
-            xdmAuth = auth->next;
-            free(auth);
-            return 1;
-        }
-    }
-    return 0;
+    XdmAuthorizationPtr auth = *link;
+    *link = auth->next;     /* unlink only this one, not those before it */
+    free(auth);
+    return 1;
 }
 
 #endif

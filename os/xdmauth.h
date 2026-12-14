@@ -9,6 +9,7 @@ XID XdmCheckCookie(AuthCheckArgs);
 XID XdmAddCookie(AuthAddCArgs);
 int XdmFromID(AuthFromIDArgs);
 int XdmRemoveCookie(AuthRemCArgs);
+XID XdmFindCookie(AuthFindCArgs);
 int XdmResetCookie(AuthRstCArgs);
 void XdmAuthenticationInit(const char *cookie, int cookie_length);
 
