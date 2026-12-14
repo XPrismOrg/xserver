@@ -1712,9 +1712,12 @@ def _as_window_manager(conn):
     _reply(conn, conn.send_request(struct.pack("<BxH", X_GET_INPUT_FOCUS, 1)))
 
 
-def _wm_message(conn, type_, timeout=10.0):
-    """the window and data of the next ClientMessage of type_"""
-    want = conn.intern_atom(type_)
+def _wm_message(conn, want, timeout=10.0):
+    """the window and data of the next ClientMessage of the atom want.
+
+    Intern the atom before the action that sends the message: intern_atom
+    takes the first response as its reply, so a message arriving before
+    the reply would be swallowed as one."""
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         r = conn.recv_response(timeout=end - time.monotonic())
@@ -1724,7 +1727,7 @@ def _wm_message(conn, type_, timeout=10.0):
             win, atom = struct.unpack_from("<II", r.data, 4)
             if atom == want:
                 return win, struct.unpack_from("<5I", r.data, 12)
-    raise AssertionError(f"no {type_} message")
+    raise AssertionError(f"no ClientMessage of atom {want}")
 
 
 @pytest.mark.parametrize("option, atoms", [
@@ -1735,8 +1738,9 @@ def test_maximize_and_fullscreen_reach_the_window_manager(xserver, client, optio
     conn = RawX11Connection(xserver.display_num)
     _as_window_manager(conn)
     want = [conn.intern_atom(a) for a in atoms]
+    net_wm_state = conn.intern_atom("_NET_WM_STATE")
     c = client("--title", "big", option)
-    win, data = _wm_message(conn, "_NET_WM_STATE")
+    win, data = _wm_message(conn, net_wm_state)
     assert data[0] == 1 and list(data[1:1 + len(want)]) == want
     c.wait_for(option[2:] + "d" if option == "--maximize" else option[2:])
     assert win == _window_named(conn, "big")
@@ -1745,8 +1749,9 @@ def test_maximize_and_fullscreen_reach_the_window_manager(xserver, client, optio
 def test_minimize_reaches_the_window_manager(xserver, client):
     conn = RawX11Connection(xserver.display_num)
     _as_window_manager(conn)
+    change_state = conn.intern_atom("WM_CHANGE_STATE")
     client("--title", "small", "--minimize")
-    win, data = _wm_message(conn, "WM_CHANGE_STATE")
+    win, data = _wm_message(conn, change_state)
     assert data[0] == 3 and win == _window_named(conn, "small")
 
 
@@ -1754,11 +1759,12 @@ def test_a_window_is_moved_by_its_own_titlebar(xserver, client):
     c, win = _shown(xserver, client, "drag me", "--move")
     conn = RawX11Connection(xserver.display_num)
     _as_window_manager(conn)
+    moveresize = conn.intern_atom("_NET_WM_MOVERESIZE")
     inp = Input(xserver)
     inp.fake(MOTION_NOTIFY, x=10, y=10)
     c.wait_for("pointer enter 10 10")
     inp.fake(BUTTON_PRESS, 1)
-    got, data = _wm_message(conn, "_NET_WM_MOVERESIZE")
+    got, data = _wm_message(conn, moveresize)
     assert got == win and data[:4] == (10, 10, 8, 1)
     # the window manager takes the release, so the client sees its end now
     c.wait_for("button 0x110 released")
