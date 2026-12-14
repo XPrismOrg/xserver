@@ -201,8 +201,9 @@ SyncAddTriggerToSyncObject(SyncTrigger * pTrigger)
             return Success;
     }
 
-    /* Failure is not an option, it's succeed or burst! */
-    pCur = XNFalloc(sizeof(SyncTriggerList));
+    pCur = malloc(sizeof(SyncTriggerList));
+    if (!pCur)
+        return BadAlloc;
 
     pCur->pTrigger = pTrigger;
     pCur->next = pTrigger->pSync->pTriglist;
@@ -437,7 +438,13 @@ SyncInitTrigger(ClientPtr client, SyncTrigger * pTrigger, XID syncObject,
      *  a new counter on a trigger
      */
     if (newSyncObject) {
-        SyncAddTriggerToSyncObject(pTrigger);
+        int rc = SyncAddTriggerToSyncObject(pTrigger);
+        if (rc != Success) {
+            /* not on the object's list: leave the trigger without one,
+               so its cleanup doesn't unregister it from there */
+            pTrigger->pSync = NULL;
+            return rc;
+        }
     }
     else if (IsSystemCounter(pCounter)) {
         SyncComputeBracketValues(pCounter);
@@ -2510,7 +2517,7 @@ SyncCounter*
 SyncInitDeviceIdleTime(DeviceIntPtr dev)
 {
     char timer_name[64];
-    sprintf(timer_name, "DEVICEIDLETIME %d", dev->id);
+    snprintf(timer_name, sizeof(timer_name), "DEVICEIDLETIME %d", dev->id);
 
     return init_system_idle_counter(timer_name, dev->id);
 }
