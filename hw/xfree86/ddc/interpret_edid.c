@@ -115,8 +115,12 @@ handle_edid_quirks(xf86MonPtr m)
      * see how well this works.
      */
 
-    /* Try to find Monitor Range and max clock, then re-set range value */
-    xf86ForEachDetailedBlock(m, find_ranges_section, &ranges);
+    /* Try to find Monitor Range and max clock, then re-set range value.
+     * Only the base block's descriptors: xf86ForEachDetailedBlock() hands
+     * out CEA extension descriptors as copies on its stack, so a pointer
+     * to one would dangle (and the fix-up below would write through it). */
+    for (int i = 0; i < DET_TIMINGS; i++)
+        find_ranges_section(m->det_mon + i, &ranges);
     if (ranges && ranges->max_clock) {
         int clock = 0;
 
