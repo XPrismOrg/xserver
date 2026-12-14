@@ -27,7 +27,8 @@ meson setup build
 ninja -C build
 ```
 
-WX11, the Wayland bridge, is a separate Rust program in `wx11/`:
+WX11, the Wayland bridge, is a separate Rust program in `wx11/`; it
+links libxkbcommon:
 
 ```
 cd wx11 && cargo build

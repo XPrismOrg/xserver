@@ -1,3 +1,23 @@
+### xprism-xserver (next release)
+
+security: GLX: a client repeating an extension in glXClientInfo overflowed the server's heap (indirect GLX, +iglx)
+security: SYSLOG_IDENT longer than 4 KiB overflowed a buffer in the server
+Xnamespace: confined clients can use their own XFixes regions and SYNC fences, and SetWindowShapeRegion follows the SHAPE flag; XVideo stays refused even with allow-extension
+Xnamespace: removing a token no longer revokes a cookie it did not register, such as the session cookie from -auth
+Xnamespace: logs through the server log; the per-request messages only at -verbose 4
+SYNC, DRI3, font listing: running out of memory fails the request with BadAlloc instead of aborting the server
+SYNC: negative counter values no longer hit undefined behaviour
+XKB: seven modifiers written as C names overflowed a 64-byte buffer
+Xi: device names over 255 bytes garbled the ListInputDevices reply
+dix: a selection filter's veto of SelectionClear is honoured
+os: removing an XDM-AUTHORIZATION-1 cookie dropped the cookies in front of it
+EDID: the range-limits quirk used a descriptor after its stack copy was gone
+SBus: a deep PROM device tree overflowed the 4 KiB path buffer
+build: C11; no unbounded sprintf, strcpy or strcat left in the server
+XLibre: merged up to 2026-12-12
+tests: CI runs the whole suite under AddressSanitizer and UndefinedBehaviorSanitizer; a stuck server fails a test within two minutes instead of hanging
+logo: the mark as a 3D model, with a spinning OpenGL viewer (doc/logo/3d)
+
 ### xprism-xserver 26.12.02
 
 touch: add subtle contact rings, fading trails and press-and-hold feedback on composited desktops

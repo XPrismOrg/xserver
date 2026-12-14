@@ -96,6 +96,22 @@ it), when shrunk or un-maximized, took the server down.
 
 **Fix:** fixed in 26.11.02 (b64bb71fd).
 
+## xfwm4 exits on Xvfb with a GLX BadAlloc
+
+**Seen:** on Xvfb (and Xephyr without `-glamor`), xfwm4 with its
+compositor exits at once: `BadAlloc` for `request_code 138 (GLX)
+minor_code 31`. Other programs that create GLX 1.3 windows, pixmaps or
+pbuffers fail the same way.
+
+**Cause:** with Mesa 26.3, the software GL driver these servers use
+refuses to create the server's side of a GLX drawable
+(`createNewDrawable` returns nothing). Clients that render directly, as
+glxgears does, are not affected; Xorg with glamor uses another path and
+is not affected either.
+
+**Workaround:** start xfwm4 with `--vblank=off`, so its compositor does
+not use GLX. Not fixed yet.
+
 ## Harmless warnings in the log
 
 - `Option "xkb_variant" requires a string value`: the keyboard variant

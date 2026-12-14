@@ -5,6 +5,9 @@ compositor whose only backend is the X server: each `xdg_toplevel`
 becomes a real X window that any X11 window manager manages. It runs as a separate process,
 comparable to XWayland in reverse, and is built on [Smithay](https://github.com/Smithay/smithay).
 
+It needs a Rust toolchain and libxkbcommon (linked; on distributions that
+split packages, the development package):
+
 ```
 cargo build --release
 DISPLAY=:0 target/release/wx11            # prints WAYLAND_DISPLAY=wayland-N
