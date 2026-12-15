@@ -62,6 +62,7 @@ if pytest.found()
         'test_explicit_sync.py',
         'test_fb.py',
         'test_font.py',
+        'test_fuzz_findings.py',
         'test_glamor.py',
         'test_glx.py',
         'test_kms.py',
