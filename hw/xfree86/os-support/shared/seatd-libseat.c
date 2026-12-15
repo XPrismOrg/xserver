@@ -28,6 +28,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/types.h>
 #include <unistd.h>
 #include <errno.h>
@@ -166,8 +167,17 @@ libseat_handle_events(int timeout)
 static void
 event_handler(int fd, int ready, void *data)
 {
+    char c;
+
     LogMessage(X_INFO, "seatd_libseat event handler\n");
-    libseat_handle_events(0);
+    /* If the session manager went away, the fd stays readable: stop watching
+       it, or the main loop spins. libseat's seatd backend takes the closed
+       connection for "no events". */
+    if (libseat_handle_events(0) < 0 ||
+        recv(fd, &c, 1, MSG_PEEK | MSG_DONTWAIT) == 0) {
+        LogMessage(X_ERROR, "seatd_libseat: lost the session manager\n");
+        RemoveNotifyFd(fd);
+    }
 }
 
 /*

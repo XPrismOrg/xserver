@@ -17,6 +17,7 @@
 
 #include <errno.h>
 #include <stdlib.h>
+#include <sys/socket.h>
 #include <libseat.h>
 
 #include "os.h"
@@ -59,14 +60,23 @@ static const struct libseat_seat_listener seat_listener = {
     .disable_seat = seat_disable,
 };
 
+/* has the other end of libseat's connection closed it? libseat's seatd
+   backend takes that for "no events" and reports no error. */
+static bool
+connection_closed(int fd)
+{
+    char c;
+
+    return recv(fd, &c, 1, MSG_PEEK | MSG_DONTWAIT) == 0;
+}
+
 static void
 seat_readable(int fd, int ready, void *data)
 {
     struct pal_session *s = data;
 
-    (void) fd;
     (void) ready;
-    if (libseat_dispatch(s->seat, 0) >= 0)
+    if (libseat_dispatch(s->seat, 0) >= 0 && !connection_closed(fd))
         return;
     /* the session manager went away. Its fd stays readable: stop watching
        it, or the main loop spins */
