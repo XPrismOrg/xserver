@@ -29,6 +29,7 @@
 #include <xkb-config.h>
 
 #include <assert.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -205,6 +206,48 @@ xkb_text_test(void)
     assert(strcmp(XkbStringText(raw, XkbXKBFile), "a\\n\\01\\0377b") == 0);
 }
 
+/* a keymap whose last key code is low, over one that uses all of them */
+static void
+xkb_copy_keymap_test(void)
+{
+    XkbDescPtr big = XkbAllocKeyboard(), small = XkbAllocKeyboard();
+
+    assert(big && small);
+    big->min_key_code = small->min_key_code = 8;
+    big->max_key_code = 255;
+    small->max_key_code = 40;
+    XkbDescPtr both[] = { big, small };
+    for (int i = 0; i < 2; i++) {
+        int keys = both[i]->max_key_code + 1;
+
+        assert(XkbAllocClientMap(both[i], XkbAllClientInfoMask, 0) == Success);
+        assert(XkbAllocServerMap(both[i], XkbAllServerInfoMask, 0) == Success);
+        assert(XkbAllocNames(both[i], XkbKeyNamesMask, 0, 0) == Success);
+        memset(both[i]->map->modmap, i + 1, keys);
+        memset(both[i]->server->explicit, i + 1, keys);
+        memset(both[i]->server->vmodmap, i + 1, keys * sizeof(unsigned short));
+        memset(both[i]->names->keys, 'a' + i, keys * sizeof(XkbKeyNameRec));
+    }
+
+    assert(XkbCopyKeymap(big, small));
+    for (int key = 0; key < 256; key++) {
+        bool used = key <= 40;
+
+        assert(big->map->modmap[key] == (used ? 2 : 0));
+        assert(big->server->explicit[key] == (used ? 2 : 0));
+        assert(big->server->vmodmap[key] == (used ? 0x0202 : 0));
+        assert(big->names->keys[key].name[3] == (used ? 'b' : 0));
+    }
+    XkbFreeKeyboard(big, XkbAllComponentsMask, TRUE);
+
+    /* and into a new one */
+    big = XkbAllocKeyboard();
+    assert(big && XkbCopyKeymap(big, small));
+    assert(big->server->explicit[40] == 2 && big->server->explicit[41] == 0);
+    XkbFreeKeyboard(big, XkbAllComponentsMask, TRUE);
+    XkbFreeKeyboard(small, XkbAllComponentsMask, TRUE);
+}
+
 const testfunc_t*
 xkb_test(void)
 {
@@ -213,6 +256,7 @@ xkb_test(void)
         xkb_set_get_rules_test,
         xkb_get_rules_test,
         xkb_set_rules_test,
+        xkb_copy_keymap_test,
         NULL,
     };
     return testfuncs;

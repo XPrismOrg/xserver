@@ -1957,7 +1957,7 @@ AllocShared(ColormapPtr pmap, Pixel * ppix, int c, int r, int g, int b,
     SHAREDCOLOR **ppshared = psharedList;
     for (int z = 0; z < npixShared; z++) {
         if (!(ppshared[z] = calloc(1, sizeof(SHAREDCOLOR)))) {
-            for (z++; z < npixShared; z++)
+            while (z-- > 0)
                 free(ppshared[z]);
             free(psharedList);
             return FALSE;
