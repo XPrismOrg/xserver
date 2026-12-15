@@ -214,6 +214,10 @@ ask(const char *command, uint32_t id, unsigned cap, uint32_t resource)
         if (f) {
             if (fgets(comm, sizeof(comm), f))
                 comm[strcspn(comm, "\n")] = '\0';
+            /* the application chooses it: no terminal escapes */
+            for (char *p = comm; *p; p++)
+                if ((unsigned char) *p < 0x20 || *p == 0x7f)
+                    *p = '?';
             fclose(f);
         }
     }
@@ -375,7 +379,8 @@ main(int argc, char **argv)
     while (!stop) {
         xcb_generic_event_t *ev;
         while ((ev = xcb_poll_for_event(conn))) {
-            if ((ev->response_type & 0x7f) == xns_event) {
+            /* with the top bit set it is another client's SendEvent */
+            if (ev->response_type == xns_event) {
                 const uint8_t *e = (const uint8_t *) ev;
                 uint32_t id, resource;
                 memcpy(&id, e + 4, 4);

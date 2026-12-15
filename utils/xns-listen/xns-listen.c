@@ -589,9 +589,10 @@ main(int argc, char **argv)
     fcntl(pipefd[0], F_SETFD, FD_CLOEXEC);
     fcntl(pipefd[1], F_SETFD, FD_CLOEXEC);
     /* xcb closes both fds once they are sent */
-    if (xns_add_listener(ns, app_id, instance_id, engine, ceiling, listen_fd, pipefd[0]) != 0)
-        goto out;
+    int close_fd = pipefd[0];
     pipefd[0] = -1;
+    if (xns_add_listener(ns, app_id, instance_id, engine, ceiling, listen_fd, close_fd) != 0)
+        goto out;
 
     printf("ready\n");
     fflush(stdout);

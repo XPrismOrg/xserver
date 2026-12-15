@@ -234,7 +234,7 @@ XpCapCheck(ClientPtr client, enum xp_cap cap, XID target)
     /* a byte-swapped client's request was swapped in place: it can't run
        again, so it is refused without asking */
     if (deny && c && c->in_request && c->ask < 0 && prompter && !client->swapped &&
-        prompt_cap_ok(cap) && !((c->denied | c->deny_once) & XP_CAP_BIT(cap))) {
+        prompt_cap_ok(cap) && !c->deny_once && !(c->denied & XP_CAP_BIT(cap))) {
         /* refused for now; XpCapEndRequest asks, if the request fails */
         c->ask = cap;
         c->ask_target = target;
@@ -325,6 +325,7 @@ XpCapEndRequest(ClientPtr client, int *result)
     if (!c)
         return;
     int cap = c->ask;
+    uint32_t allow_once = c->allow_once;
     c->in_request = FALSE;
     c->ask = -1;
     c->allow_once = c->deny_once = 0;
@@ -350,6 +351,7 @@ XpCapEndRequest(ClientPtr client, int *result)
     /* run the request again once answered (as ProcGrabServer waits) */
     c->prompt = id;
     c->ask = cap;           /* remembered for the answer */
+    c->allow_once = allow_once; /* the request may need several */
     ResetCurrentRequest(client);
     client->sequence--;
     IgnoreClient(client);
