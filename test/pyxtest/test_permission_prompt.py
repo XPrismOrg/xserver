@@ -24,7 +24,9 @@ X_XNS_GET_CLIENT_INFO = 12
 X_XNS_SET_PERMISSION_AGENT = 14
 X_XNS_ANSWER_PERMISSION = 15
 DENY_ONCE, ALLOW_ONCE, ALLOW_ALWAYS, DENY_ALWAYS = range(4)
-CAP_WINDOW_INSPECT = 6
+CAP_CAPTURE_WINDOW, CAP_WINDOW_INSPECT = 1, 6
+X_DAMAGE_CREATE = 1
+NO_ERROR = "no error"
 BAD_VALUE = 2
 
 
@@ -90,11 +92,22 @@ def _inspect(spy, wid):
     return a, b
 
 
+def _create_damage(spy, wid):
+    """like _inspect, with DamageCreate"""
+    damage = spy.query_extension("DAMAGE")
+    assert damage
+    spy.send_request(struct.pack("<BBHII", damage.opcode, 0, 3, 1, 1))  # QueryVersion
+    a = spy.send_request(struct.pack("<BBHIIBxxx", damage.opcode, X_DAMAGE_CREATE, 4,
+                                     spy.alloc_id(), wid, 0))
+    b = spy.send_request(struct.pack("<BxH", X_GET_INPUT_FOCUS, 1))
+    return a, b
+
+
 def _outcome(spy, seqs, timeout=5.0):
-    """'reply' or the error code of the first request, once the second's
-    reply came; None if nothing came"""
+    """'reply' or the error code of the first request (NO_ERROR if it has
+    neither), once the second's reply came; None if nothing came"""
     first, last = seqs
-    got = None
+    got = NO_ERROR
     while True:
         r = spy.recv_response(timeout=timeout)
         if r is None:
@@ -144,6 +157,42 @@ def test_swapped_client_is_refused_without_asking(xserver):
                            auth=(COOKIE_PROTO, SANDBOX_COOKIE))
     seqs = (spy.send_request(struct.pack(">BxHI", X_GET_WINDOW_ATTRIBUTES, 2, wid)),
             spy.send_request(struct.pack(">BxH", X_GET_INPUT_FOCUS, 1)))
+    assert _outcome(spy, seqs) == BAD_ACCESS
+    assert agent.prompts(timeout=0.3) == []
+
+
+def test_request_that_needs_two_capabilities(xserver):
+    """DamageCreate on another client's window needs window.inspect and
+    capture.window. The first "allow once" was forgotten when the second was
+    asked for, so the user was asked for both in turn, for ever."""
+    agent = Agent(xserver)
+    assert agent.enable() == []
+    owner, wid = _other_window(xserver)
+    spy = _connect(xserver, SANDBOX_COOKIE)
+    seqs = _create_damage(spy, wid)
+    asked = []
+    for _ in range(2):
+        (prompt,) = agent.prompts()
+        asked.append(prompt[1])
+        assert agent.answer(prompt[0], ALLOW_ONCE) == []
+    assert sorted(asked) == [CAP_CAPTURE_WINDOW, CAP_WINDOW_INSPECT]
+    assert agent.prompts(timeout=0.3) == []
+    assert _outcome(spy, seqs) == NO_ERROR
+    # once: both are asked for again
+    _inspect(spy, wid)
+    (prompt,) = agent.prompts()
+    assert prompt[1] == CAP_WINDOW_INSPECT
+
+
+def test_first_of_two_capabilities_denied(xserver):
+    """The request fails already, so the second is not asked for."""
+    agent = Agent(xserver)
+    assert agent.enable() == []
+    owner, wid = _other_window(xserver)
+    spy = _connect(xserver, SANDBOX_COOKIE)
+    seqs = _create_damage(spy, wid)
+    (prompt,) = agent.prompts()
+    assert agent.answer(prompt[0], DENY_ONCE) == []
     assert _outcome(spy, seqs) == BAD_ACCESS
     assert agent.prompts(timeout=0.3) == []
 

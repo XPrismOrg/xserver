@@ -112,17 +112,18 @@ XnsAddListener(struct Xnamespace *ns, struct XnsAppInfo *app,
     int err = Success;
     xl->ns = ns;
     xl->app = XnsAppInfoRef(app);
+    /* first: labeled_listener_add() may already accept a client, which
+       XnsListenerNamespace() then has to find */
+    xorg_list_append(&xl->entry, &xns_listeners);
     xl->l = labeled_listener_add(listen_fd, close_fd, xl, xns_listener_closed, &err);
     if (!xl->l) {
-        XnsAppInfoUnref(xl->app);
-        free(xl);
+        xns_listener_free(xl);
         return err;
     }
 
     do {
         xl->handle = ++xns_listener_seq;
     } while (xl->handle == 0);      /* 0 is never a valid handle */
-    xorg_list_append(&xl->entry, &xns_listeners);
 
     *handleOut = xl->handle;
     XNS_LOG("namespace \"%s\" now listens on fd %d (handle %u, app \"%s\")\n",

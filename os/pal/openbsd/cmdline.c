@@ -26,7 +26,7 @@ pal_backend_process_cmdline(pid_t pid, char **cmdname, char **cmdargs)
         char **argv;
         struct kinfo_proc *kp;
         size_t len = 0;
-        int i, n;
+        int i, n = 0;
 
         kd = kvm_open(NULL, NULL, NULL, KVM_NO_FILES, errbuf);
         if (kd == NULL)
@@ -50,7 +50,9 @@ pal_backend_process_cmdline(pid_t pid, char **cmdname, char **cmdargs)
                 len += strlen(argv[i]) + 1;
                 i++;
             }
-            *cmdargs = calloc(1, len);
+            /* calloc(1, 0) is not NULL, but may not be read */
+            if (len > 0)
+                *cmdargs = calloc(1, len);
             if (*cmdargs) {
                 i = 1;
                 while (argv[i] != NULL) {

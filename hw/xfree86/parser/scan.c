@@ -278,7 +278,7 @@ xf86getToken(const xf86ConfigSymTabRec * tab)
             if (numFiles > 0)
                 ret = xf86getNextLine();
             else {
-                if (!builtinConfig || builtinConfig[builtinIndex] == NULL)
+                if (!configBuf || !builtinConfig || builtinConfig[builtinIndex] == NULL)
                     ret = NULL;
                 else {
                     strlcpy(configBuf,

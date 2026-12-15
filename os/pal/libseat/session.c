@@ -66,8 +66,18 @@ seat_readable(int fd, int ready, void *data)
 
     (void) fd;
     (void) ready;
-    if (libseat_dispatch(s->seat, 0) < 0)
-        LogMessageVerb(X_WARNING, 1, "session: dispatching seat events failed\n");
+    if (libseat_dispatch(s->seat, 0) >= 0)
+        return;
+    /* the session manager went away. Its fd stays readable: stop watching
+       it, or the main loop spins */
+    LogMessageVerb(X_WARNING, 1, "session: lost the session manager\n");
+    RemoveNotifyFd(s->fd);
+    s->fd = -1;
+    if (s->active) {
+        s->active = false;
+        if (s->cb.deactivate)
+            s->cb.deactivate(s->data);
+    }
 }
 
 int

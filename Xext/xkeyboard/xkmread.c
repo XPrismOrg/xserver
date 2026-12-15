@@ -96,7 +96,7 @@ XkmGetCARD8(FILE * file, ssize_t *pNRead)
 static CARD16
 XkmGetCARD16(FILE * file, ssize_t *pNRead)
 {
-    CARD16 val;
+    CARD16 val = 0;
 
     if ((fread(&val, 2, 1, file) == 1) && (pNRead))
         (*pNRead) += 2;
@@ -106,7 +106,7 @@ XkmGetCARD16(FILE * file, ssize_t *pNRead)
 static CARD32
 XkmGetCARD32(FILE * file, ssize_t *pNRead)
 {
-    CARD32 val;
+    CARD32 val = 0;
 
     if ((fread(&val, 4, 1, file) == 1) && (pNRead))
         (*pNRead) += 4;
