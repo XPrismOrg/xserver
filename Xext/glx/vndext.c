@@ -195,6 +195,7 @@ GLXReset(ExtensionEntry *extEntry)
 {
     // LogMessageVerb(X_INFO, 1, "GLX: GLXReset\n");
 
+    GlxFreeClientData(serverClient);
     GlxVendorExtensionReset(extEntry);
     GlxDispatchReset();
     GlxMappingReset();

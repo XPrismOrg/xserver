@@ -144,6 +144,8 @@ void
 hostx_set_cmap_entry(ScreenPtr pScreen, unsigned char idx,
                      unsigned char r, unsigned char g, unsigned char b);
 
+void hostx_screen_fini(KdScreenInfo *screen);
+
 void *hostx_screen_init(KdScreenInfo *screen,
                         int x, int y,
                         int width, int height, int buffer_height,

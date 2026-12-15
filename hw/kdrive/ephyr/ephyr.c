@@ -871,6 +871,7 @@ ephyrScreenFini(KdScreenInfo * screen)
     if (scrpriv->shadow) {
         KdShadowFbFree(screen);
     }
+    hostx_screen_fini(screen);
     free(screen->driver);
     screen->driver = NULL;
 }

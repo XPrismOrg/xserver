@@ -147,6 +147,7 @@ collect_damage(struct test_setup *setup)
         if (event == (ext->first_event + XCB_DAMAGE_NOTIFY)) {
             if (!damage_event_handle(setup,
                                      (struct xcb_damage_notify_event_t *)ge)) {
+                free(ge);
                 return;
             }
         } else {
@@ -167,6 +168,7 @@ collect_damage(struct test_setup *setup)
                 exit(1);
             }
         }
+        free(ge);
     }
 
     fprintf(stderr, "I/O error\n");

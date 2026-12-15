@@ -58,6 +58,7 @@ int main(int argc, char **argv)
     cookie = xcb_query_extension(c, 15, "XInputExtension");
     rep = xcb_query_extension_reply(c, cookie, NULL);
     xise_req.extension = rep->major_opcode;
+    free(rep);
 
     free(xcb_big_requests_enable_reply(c, xcb_big_requests_enable(c), NULL));
 

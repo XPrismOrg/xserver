@@ -1344,9 +1344,11 @@ ProcRenderCreateCursor(ClientPtr client)
             free(mskbits);
             return BadAlloc;
         }
+        /* the server's own scratch picture, not the client's */
         pPicture = CreatePicture(0, &pPixmap->drawable, pFormat, 0, 0,
-                                 client, &error);
+                                 serverClient, &error);
         if (!pPicture) {
+            dixDestroyPixmap(pPixmap, 0);
             free(argbbits);
             free(srcbits);
             free(mskbits);
