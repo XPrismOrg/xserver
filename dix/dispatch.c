@@ -2892,10 +2892,7 @@ ProcCreateCursor(ClientPtr client)
     (*src->drawable.pScreen->GetImage) ((DrawablePtr) src, 0, 0, width, height,
                                         XYPixmap, 1, (void *) srcbits);
     if (msk == (PixmapPtr) NULL) {
-        unsigned char *bits = mskbits;
-
-        while (--n >= 0)
-            *bits++ = ~0;
+        memset(mskbits, 0xFF, n);
     }
     else {
         /* zeroing the (pad) bits helps some ddx cursor handling */

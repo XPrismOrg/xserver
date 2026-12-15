@@ -478,7 +478,9 @@ ReadFdFromClient(ClientPtr client)
         OsCommPtr oc = (OsCommPtr) client->osPrivate;
 
         --client->req_fds;
-        fd = _XSERVTransRecvFd(oc->trans_conn);
+        /* gone if the client was aborted after a write error */
+        if (oc->trans_conn)
+            fd = _XSERVTransRecvFd(oc->trans_conn);
     } else
         LogMessage(X_ERROR, "Request asks for FD without setting req_fds\n");
 #endif
@@ -491,6 +493,13 @@ WriteFdToClient(ClientPtr client, int fd, Bool do_close)
 {
 #if XTRANS_SEND_FDS
     OsCommPtr oc = (OsCommPtr) client->osPrivate;
+
+    if (!oc->trans_conn) {
+        if (do_close)
+            close(fd);
+        return -1;
+    }
+
     int ret = _XSERVTransSendFd(oc->trans_conn, fd, do_close);
 
     /*

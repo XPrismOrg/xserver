@@ -274,7 +274,7 @@ GetPixmapBytes(void *value, XID id, ResourceSizePtr size)
 
     size->resourceSize = 0;
     size->pixmapRefSize = 0;
-    size->refCnt = pixmap->refcnt;
+    size->refCnt = pixmap ? pixmap->refcnt : 0;
 
     if (pixmap && pixmap->refcnt)
     {
@@ -353,7 +353,7 @@ FindWindowSubRes(void *value, FindAllRes func, void *cdata)
     if (window->border.pixmap && !window->borderIsPixel)
     {
         PixmapPtr pixmap = window->border.pixmap;
-        func(window->background.pixmap, pixmap->drawable.id, X11_RESTYPE_PIXMAP, cdata);
+        func(pixmap, pixmap->drawable.id, X11_RESTYPE_PIXMAP, cdata);
     }
 }
 

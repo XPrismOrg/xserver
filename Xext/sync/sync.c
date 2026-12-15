@@ -566,6 +566,37 @@ SyncAlarmCounterDestroyed(SyncTrigger * pTrigger)
     pTrigger->pSync = NULL;
 }
 
+/*  "The alarm is updated by repeatedly adding delta to the value of the
+ *   trigger and re-initializing it until it becomes FALSE."
+ *
+ *  Done in one step: adding up would keep the server busy for as long as a
+ *  client likes, e.g. with a delta of 1 and a counter at 2^62.
+ *  Returns TRUE, without a new value, if that would overflow.
+ */
+static Bool
+SyncAlarmNextTestValue(const SyncAlarm *pAlarm, int64_t value, int64_t *next)
+{
+    const int64_t test = pAlarm->trigger.test_value;
+    const int64_t delta = pAlarm->delta;
+    uint64_t steps = 0;         /* how many leave the trigger TRUE */
+
+    /* A transition needs the counter to change: one step is always enough */
+    if (pAlarm->trigger.test_type == XSyncPositiveComparison) {
+        if (delta > 0 && test <= value)
+            steps = ((uint64_t) value - (uint64_t) test) / (uint64_t) delta;
+    }
+    else if (pAlarm->trigger.test_type == XSyncNegativeComparison) {
+        if (delta < 0 && test >= value)
+            steps = ((uint64_t) test - (uint64_t) value) / -(uint64_t) delta;
+    }
+
+    /* still between test and value, so this part can't overflow */
+    const int64_t last =
+        (int64_t) ((uint64_t) test + steps * (uint64_t) delta);
+
+    return checked_int64_add(next, last, delta);
+}
+
 /*  This function is called when an alarm "goes off."
  *  It is plugged into pTrigger->TriggerFired (for alarm triggers).
  */
@@ -600,48 +631,19 @@ SyncAlarmTriggerFired(SyncTrigger * pTrigger)
     new_test_value = pAlarm->trigger.test_value;
 
     if (pAlarm->state == XSyncAlarmActive) {
-        bool overflow;
-        int64_t oldvalue;
-        SyncTrigger *paTrigger = &pAlarm->trigger;
-        SyncCounter *paCounter;
-
-        if (!SyncCheckWarnIsCounter(paTrigger->pSync,
-                                    WARN_INVALID_COUNTER_ALARM))
-            return;
-
-        paCounter = (SyncCounter *) pTrigger->pSync;
-
-        /* "The alarm is updated by repeatedly adding delta to the
-         *  value of the trigger and re-initializing it until it
-         *  becomes FALSE."
-         */
-        oldvalue = paTrigger->test_value;
-
-        /* XXX really should do something smarter here */
-
-        do {
-            overflow = checked_int64_add(&paTrigger->test_value,
-                                         paTrigger->test_value, pAlarm->delta);
-        } while (!overflow &&
-                 (*paTrigger->CheckTrigger) (paTrigger, paCounter->value));
-
-        new_test_value = paTrigger->test_value;
-        paTrigger->test_value = oldvalue;
-
         /* "If this update would cause value to fall outside the range
          *  for an INT64...no change is made to value (test-value) and
          *  the alarm state is changed to Inactive before the event is
          *  generated."
          */
-        if (overflow) {
-            new_test_value = oldvalue;
+        if (SyncAlarmNextTestValue(pAlarm, pCounter->value, &new_test_value)) {
+            new_test_value = pAlarm->trigger.test_value;
             pAlarm->state = XSyncAlarmInactive;
         }
     }
     /*  The AlarmNotify event has to have the "new state of the alarm"
      *  which we can't be sure of until this point.  However, it has
-     *  to have the "old" trigger test value.  That's the reason for
-     *  all the newvalue/oldvalue shuffling above.  After we send the
+     *  to have the "old" trigger test value.  After we send the
      *  events, give the trigger its new test value.
      */
     SyncSendAlarmNotifyEvents(pAlarm);

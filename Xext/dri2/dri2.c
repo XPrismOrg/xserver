@@ -172,6 +172,10 @@ dri2Sleep(ClientPtr client, DRI2DrawablePtr pPriv, enum DRI2WakeType t)
 static DRI2ScreenPtr
 DRI2GetScreen(ScreenPtr pScreen)
 {
+    /* the extension is there even if no screen has DRI2 */
+    if (!dixPrivateKeyRegistered(&dri2ScreenPrivateKeyRec))
+        return NULL;
+
     return dixLookupPrivate(&pScreen->devPrivates, &dri2ScreenPrivateKeyRec);
 }
 
@@ -205,6 +209,9 @@ DRI2GetScreenPrime(ScreenPtr primary, int prime_id)
 static DRI2DrawablePtr
 DRI2GetDrawable(DrawablePtr pDraw)
 {
+    if (!dixPrivateKeyRegistered(&dri2ScreenPrivateKeyRec))
+        return NULL;
+
     switch (pDraw->type) {
     case DRAWABLE_WINDOW:
     {
@@ -224,11 +231,13 @@ DRI2GetDrawable(DrawablePtr pDraw)
 static DRI2DrawablePtr
 DRI2AllocateDrawable(DrawablePtr pDraw)
 {
+    DRI2ScreenPtr ds = DRI2GetScreen(pDraw->pScreen);
+    if (ds == NULL)
+        return NULL;
+
     DRI2DrawablePtr pPriv = calloc(1, sizeof *pPriv);
     if (pPriv == NULL)
         return NULL;
-
-    DRI2ScreenPtr ds = DRI2GetScreen(pDraw->pScreen);
 
     pPriv->dri2_screen = ds;
     pPriv->drawable = pDraw;
@@ -1614,6 +1623,9 @@ DRI2GetParam(ClientPtr client,
 {
     DRI2ScreenPtr ds = DRI2GetScreen(drawable->pScreen);
     char high_byte = (param >> 24);
+
+    if (ds == NULL)
+        return BadDrawable;
 
     switch (high_byte) {
     case 0:

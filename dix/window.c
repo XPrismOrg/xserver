@@ -973,6 +973,10 @@ DisposeWindowOptional(WindowPtr pWin)
 static void
 FreeWindowResources(WindowPtr pWin)
 {
+    /* a client may destroy all children of the root window, also this one */
+    if (pWin->drawable.pScreen->screensaver.pWindow == pWin)
+        pWin->drawable.pScreen->screensaver.pWindow = NullWindow;
+
     DeleteWindowFromAnySaveSet(pWin);
     DeleteWindowFromAnySelections(pWin);
     DeleteWindowFromAnyEvents(pWin, TRUE);
@@ -1964,7 +1968,7 @@ AnyWindowOverlapsMe(WindowPtr pWin, WindowPtr pHead, BoxPtr box)
     BoxRec sboxrec;
     BoxPtr sbox;
 
-    for (WindowPtr pSib = pWin->prevSib; pSib != pHead; pSib = pSib->prevSib) {
+    for (WindowPtr pSib = pWin->prevSib; pSib && pSib != pHead; pSib = pSib->prevSib) {
         if (pSib->mapped) {
             sbox = WindowExtents(pSib, &sboxrec);
             if (BOXES_OVERLAP(sbox, box)
@@ -3104,7 +3108,8 @@ dixSaveScreens(ClientPtr client, int on, int mode)
             }
             break;
         case SCREEN_SAVER_CYCLE:
-            if (walkScreen->screensaver.blanked == SCREEN_IS_TILED) {
+            if (walkScreen->screensaver.blanked == SCREEN_IS_TILED &&
+                HasSaverWindow(walkScreen)) {
                 WindowPtr pWin = walkScreen->screensaver.pWindow;
 
                 /* make it look like screen saver is off, so that

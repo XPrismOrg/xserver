@@ -179,10 +179,33 @@ proc_present_pixmap_common(ClientPtr client,
     return ret;
 }
 
+/* These requests have 64-bit fields, but a request is only aligned to 32 bits
+ * in the client's buffer. So work on a copy of the struct: @stuff. @rest is what
+ * follows it in the buffer. */
+#define PRESENT_REQUEST_COPY(type) \
+    type copy; \
+    memcpy(&copy, client->requestBuffer, sizeof(copy)); \
+    type *const stuff = &copy
+
+#define PRESENT_REQUEST_AT_LEAST(type) \
+    REQUEST_AT_LEAST_SIZE(type); \
+    PRESENT_REQUEST_COPY(type); \
+    CARD32 *const rest = (CARD32 *) ((char *) client->requestBuffer + sizeof(type))
+
+#define PRESENT_REQUEST_MATCH(type) \
+    REQUEST_SIZE_MATCH(type); \
+    PRESENT_REQUEST_COPY(type)
+
+#define PRESENT_REST_CARD32() \
+    do { \
+        if (client->swapped) \
+            SwapLongs(rest, client->req_len - bytes_to_int32(sizeof(*stuff))); \
+    } while (0)
+
 static int
 proc_present_pixmap(ClientPtr client)
 {
-    X_REQUEST_HEAD_AT_LEAST(xPresentPixmapReq);
+    PRESENT_REQUEST_AT_LEAST(xPresentPixmapReq);
     X_REQUEST_FIELD_CARD32(window);
     X_REQUEST_FIELD_CARD32(pixmap);
     X_REQUEST_FIELD_CARD32(serial);
@@ -197,7 +220,7 @@ proc_present_pixmap(ClientPtr client)
     X_REQUEST_FIELD_CARD64(divisor);
     X_REQUEST_FIELD_CARD64(remainder);
     X_REQUEST_FIELD_CARD32(idle_fence);
-    X_REQUEST_REST_CARD32();
+    PRESENT_REST_CARD32();
 
     return proc_present_pixmap_common(client, stuff->window, stuff->pixmap, stuff->serial,
                                       stuff->valid, stuff->update, stuff->x_off, stuff->y_off,
@@ -209,13 +232,13 @@ proc_present_pixmap(ClientPtr client)
                                       stuff->options, stuff->target_msc,
                                       stuff->divisor, stuff->remainder,
                                       sizeof (xPresentPixmapReq),
-                                      (xPresentNotify *)(stuff + 1));
+                                      (xPresentNotify *) rest);
 }
 
 static int
 proc_present_notify_msc(ClientPtr client)
 {
-    X_REQUEST_HEAD_STRUCT(xPresentNotifyMSCReq);
+    PRESENT_REQUEST_MATCH(xPresentNotifyMSCReq);
     X_REQUEST_FIELD_CARD32(window);
     X_REQUEST_FIELD_CARD32(serial);
     X_REQUEST_FIELD_CARD64(target_msc);
@@ -307,7 +330,7 @@ proc_present_query_capabilities (ClientPtr client)
 static int
 proc_present_pixmap_synced (ClientPtr client)
 {
-    X_REQUEST_HEAD_AT_LEAST(xPresentPixmapSyncedReq);
+    PRESENT_REQUEST_AT_LEAST(xPresentPixmapSyncedReq);
     X_REQUEST_FIELD_CARD32(window);
     X_REQUEST_FIELD_CARD32(pixmap);
     X_REQUEST_FIELD_CARD32(serial);
@@ -324,7 +347,7 @@ proc_present_pixmap_synced (ClientPtr client)
     X_REQUEST_FIELD_CARD64(target_msc);
     X_REQUEST_FIELD_CARD64(divisor);
     X_REQUEST_FIELD_CARD64(remainder);
-    X_REQUEST_REST_CARD32();
+    PRESENT_REST_CARD32();
     struct dri3_syncobj *acquire_syncobj;
     struct dri3_syncobj *release_syncobj;
 
@@ -345,7 +368,7 @@ proc_present_pixmap_synced (ClientPtr client)
                                       stuff->options, stuff->target_msc,
                                       stuff->divisor, stuff->remainder,
                                       sizeof (xPresentPixmapSyncedReq),
-                                      (xPresentNotify *)(stuff + 1));
+                                      (xPresentNotify *) rest);
 }
 #endif /* DRI3 */
 

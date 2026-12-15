@@ -2811,7 +2811,9 @@ ProcRenderSetPictureFilter(ClientPtr client)
     const size_t namelen = pad_to_int32(stuff->nbytes);
     REQUEST_AT_LEAST_EXTRA_SIZE(xRenderSetPictureFilterReq, namelen);
 
-    const size_t packet_len = stuff->length * 4;
+    /* not stuff->length: that is 0 in a big request, and still in the
+     * client's byte order */
+    const size_t packet_len = (size_t) client->req_len * 4;
     const size_t remaining =
         (packet_len - sizeof(xRenderSetPictureFilterReq) - namelen);
     const size_t nparams = remaining / 4;
