@@ -131,10 +131,13 @@ XpCapFromName(const char *name)
 
 static XpCapGrantsProc provider_grants;
 static XpCapLabelProc provider_label;
+static XpCapIsRootProc provider_is_root;
 
 void
-XpCapSetProvider(XpCapGrantsProc grants, XpCapLabelProc label)
+XpCapSetProvider(XpCapGrantsProc grants, XpCapLabelProc label,
+                 XpCapIsRootProc isroot)
 {
+    provider_is_root = isroot;
     provider_grants = grants;
     provider_label = label;
 }
@@ -583,12 +586,12 @@ XpCapInjectTarget(ClientPtr client, DeviceIntPtr dev, int type, CARD32 *wait_ms)
     if (m->deviceGrab.grab)
         win = m->deviceGrab.grab->window;
     else if (type == KeyPress || type == KeyRelease) {
-        win = m->focus ? m->focus->win : NoneWin;
+        win = InputDevFocusWindow(m);
         if (win == PointerRootWin) {
             DeviceIntPtr ptr = GetMaster(m, MASTER_POINTER);
             win = ptr ? InputDevSpriteWindow(ptr) : NULL;
         }
-        else if (win == NoneWin || win == FollowKeyboardWin)
+        else if (win == NoneWin)
             win = NULL;
     }
     else
@@ -778,6 +781,14 @@ is_root(WindowPtr pWin)
     return pWin && pWin->parent == NullWindow;
 }
 
+/* the root window, or what @p client gets to see as such: anyone may read its
+   attributes and properties */
+static Bool
+is_readable_root(ClientPtr client, WindowPtr pWin)
+{
+    return is_root(pWin) || (pWin && provider_is_root && provider_is_root(client, pWin));
+}
+
 /* does @p id belong to some other client (or the server, e.g. the root)? */
 static Bool
 not_own(ClientPtr client, XID id)
@@ -806,7 +817,8 @@ cap_resource(CallbackListPtr *pcbl, void *unused, void *calldata)
             apply(&rec->status, XpCapCheck(client, XP_CAP_WINDOW_MANAGE, rec->id));
         if (pWin && (mode & DixListAccess))
             apply(&rec->status, XpCapCheck(client, XP_CAP_WINDOW_ENUMERATE, rec->id));
-        if (pWin && !root && (mode & DixGetAttrAccess))
+        if (pWin && !is_readable_root(client, pWin) &&
+            (mode & DixGetAttrAccess))
             apply(&rec->status, XpCapCheck(client, XP_CAP_WINDOW_INSPECT, rec->id));
         return;
     }
@@ -819,7 +831,7 @@ cap_property(CallbackListPtr *pcbl, void *unused, void *calldata)
     ClientPtr client = rec->client;
     WindowPtr pWin = rec->pWin;
 
-    if (!client || client == serverClient || !pWin || is_root(pWin) ||
+    if (!client || client == serverClient || !pWin || is_readable_root(client, pWin) ||
         !not_own(client, pWin->drawable.id))
         return;
     if (rec->access_mode & (DixReadAccess | DixListPropAccess))
@@ -1001,8 +1013,8 @@ XpCapHasFocus(ClientPtr client, DeviceIntPtr dev)
 
     if (!kbd || !kbd->focus)
         return FALSE;
-    WindowPtr focus = kbd->focus->win;
-    if (focus == NoneWin || focus == FollowKeyboardWin)
+    WindowPtr focus = InputDevFocusWindow(kbd);
+    if (focus == NoneWin)
         return FALSE;
     if (focus == PointerRootWin) {
         DeviceIntPtr ptr = GetMaster(kbd, MASTER_POINTER);

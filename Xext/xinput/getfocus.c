@@ -55,6 +55,7 @@ SOFTWARE.
 #include <X11/extensions/XI.h>
 #include <X11/extensions/XIproto.h>
 
+#include "dix/capability_priv.h"
 #include "dix/dix_priv.h"
 #include "dix/request_priv.h"
 #include "handlers.h"
@@ -98,8 +99,10 @@ ProcXGetDeviceFocus(ClientPtr client)
         reply.focus = PointerRoot;
     else if (focus->win == FollowKeyboardWin)
         reply.focus = FollowKeyboard;
-    else
+    else if (XpCapSeesWindow(client, focus->win))
         reply.focus = focus->win->drawable.id;
+    else
+        reply.focus = None;     /* XPrism: another client's window */
 
     X_REPLY_FIELD_CARD32(focus);
     X_REPLY_FIELD_CARD32(time);

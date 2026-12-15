@@ -2441,16 +2441,16 @@ SetVirtualModMap(XkbSrvInfoPtr xkbi,
 }
 
 #define _add_check_len(new) \
-    if (len > UINT32_MAX - (new) || len > req_len - (new)) goto bad; \
+    if ((size_t) (new) > req_len - len) goto bad; \
     else len += (new)
 
 /**
  * Check the length of the SetMap request
  */
 static int
-_XkbSetMapCheckLength(xkbSetMapReq *req)
+_XkbSetMapCheckLength(ClientPtr client, xkbSetMapReq *req)
 {
-    size_t len = sz_xkbSetMapReq, req_len = req->length << 2;
+    size_t len = sz_xkbSetMapReq, req_len = (size_t) client->req_len << 2;
     xkbKeyTypeWireDesc *keytype;
     xkbSymMapWireDesc *symmap;
     BOOL preserve;
@@ -2483,7 +2483,8 @@ _XkbSetMapCheckLength(xkbSetMapReq *req)
         symmap = (xkbSymMapWireDesc *)((char *)req + len);
         for (i = 0; i < req->nKeySyms; i++) {
             _add_check_len(sz_xkbSymMapWireDesc);
-            nSyms = symmap->nSyms;
+            /* swapped in place only later, by CheckKeySyms() */
+            nSyms = client->swapped ? bswap_16(symmap->nSyms) : symmap->nSyms;
             _add_check_len(nSyms*sizeof(CARD32));
             symmap += 1;
             symmap = (xkbSymMapWireDesc *)((CARD32 *)symmap + nSyms);
@@ -2579,7 +2580,7 @@ _XkbSetMapChecks(ClientPtr client, DeviceIntPtr dev, xkbSetMapReq * req,
     }
 
     map = &xkb->map->key_sym_map[xkb->min_key_code];
-    for (i = xkb->min_key_code; i < xkb->max_key_code; i++, map++) {
+    for (i = xkb->min_key_code; i <= xkb->max_key_code; i++, map++) {
         register int g, ng, w;
 
         ng = XkbNumGroups(map->group_info);
@@ -2637,7 +2638,7 @@ _XkbSetMapChecks(ClientPtr client, DeviceIntPtr dev, xkbSetMapReq * req,
         return BadValue;
     }
 
-    if (((values - ((char *) req)) / 4) != req->length) {
+    if (((values - ((char *) req)) / 4) != client->req_len) {
         ErrorF("[xkb] Internal error! Bad length in XkbSetMap (after check)\n");
         client->errorValue = values - ((char *) &req[1]);
         return BadLength;
@@ -2720,7 +2721,7 @@ _XkbSetMap(ClientPtr client, DeviceIntPtr dev, xkbSetMapReq * req, char *values)
     if (req->present & XkbVirtualModMapMask)
         values =
             SetVirtualModMap(xkbi, req, (xkbVModMapWireDesc *) values, &change);
-    if (((values - ((char *) req)) / 4) != req->length) {
+    if (((values - ((char *) req)) / 4) != client->req_len) {
         ErrorF("[xkb] Internal error! Bad length in XkbSetMap (after set)\n");
         client->errorValue = values - ((char *) &req[1]);
         return BadLength;
@@ -2788,7 +2789,7 @@ static int ProcXkbSetMap(ClientPtr client)
     CHK_MASK_LEGAL(0x01, stuff->present, XkbAllMapComponentsMask);
 
     /* first verify the request length carefully */
-    rc = _XkbSetMapCheckLength(stuff);
+    rc = _XkbSetMapCheckLength(client, stuff);
     if (rc != Success)
         return rc;
 
@@ -3009,7 +3010,7 @@ _XkbSetCompatMap(ClientPtr client, DeviceIntPtr dev,
         }
     }
     data += nGroups * SIZEOF(xkbModsWireDesc);
-    if (((data - ((char *) req)) / 4) != req->length) {
+    if (((data - ((char *) req)) / 4) != client->req_len) {
         return BadLength;
     }
 
@@ -3096,7 +3097,7 @@ _XkbSetCompatMap(ClientPtr client, DeviceIntPtr dev,
         }
     }
     i = XkbPaddedSize((data - ((char *) req)));
-    if ((i / 4) != req->length) {
+    if ((i / 4) != client->req_len) {
         ErrorF("[xkb] Internal length error on read in _XkbSetCompatMap\n");
         return BadLength;
     }

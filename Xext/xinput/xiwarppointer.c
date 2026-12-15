@@ -90,7 +90,8 @@ ProcXIWarpPointer(ClientPtr client)
     }
 
     if ((!InputDevIsMaster(pDev) && !InputDevIsFloating(pDev)) ||
-        (InputDevIsMaster(pDev) && !IsPointerDevice(pDev))) {
+        (InputDevIsMaster(pDev) && !IsPointerDevice(pDev)) ||
+        !pDev->spriteInfo->sprite) {    /* a disabled one has no pointer */
         client->errorValue = stuff->deviceid;
         return BadDevice;
     }
@@ -128,7 +129,7 @@ ProcXIWarpPointer(ClientPtr client)
             x < winX + src_x ||
             y < winY + src_y ||
             (stuff->src_width != 0 &&
-             winX + src_x + (int) stuff->src_width < 0) ||
+             winX + src_x + (int) stuff->src_width < x) ||
             (stuff->src_height != 0 &&
              winY + src_y + (int) stuff->src_height < y) ||
             !PointInWindowIsVisible(src, x, y))
@@ -148,12 +149,12 @@ ProcXIWarpPointer(ClientPtr client)
 
     if (x < 0)
         x = 0;
-    else if (x > newScreen->width)
+    else if (x >= newScreen->width)
         x = newScreen->width - 1;
 
     if (y < 0)
         y = 0;
-    else if (y > newScreen->height)
+    else if (y >= newScreen->height)
         y = newScreen->height - 1;
 
     if (newScreen == pSprite->hotPhys.pScreen) {

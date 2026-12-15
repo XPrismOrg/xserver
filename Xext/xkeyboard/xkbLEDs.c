@@ -185,6 +185,14 @@ XkbApplyLEDChangeToKeyboard(XkbSrvInfoPtr xkbi,
          * described in section 9.2 of the XKB protocol specification.
          */
 
+/* base and latched groups may be negative or out of range, see
+ * XkbComputeDerivedState(): there is no indicator for those */
+static CARD8
+XkbGroupBit(unsigned group)
+{
+    return group < XkbNumKbdGroups ? 1U << group : 0;
+}
+
 static Bool
 ComputeAutoState(XkbIndicatorMapPtr map,
                  XkbStatePtr state, XkbControlsPtr ctrls)
@@ -211,13 +219,13 @@ ComputeAutoState(XkbIndicatorMapPtr map,
     }
     if (map->which_groups & XkbIM_UseAnyGroup) {
         if (map->which_groups & XkbIM_UseBase)
-            group |= (1L << state->base_group);
+            group |= XkbGroupBit(state->base_group);
         if (map->which_groups & XkbIM_UseLatched)
-            group |= (1L << state->latched_group);
+            group |= XkbGroupBit(state->latched_group);
         if (map->which_groups & XkbIM_UseLocked)
-            group |= (1L << state->locked_group);
+            group |= XkbGroupBit(state->locked_group);
         if (map->which_groups & XkbIM_UseEffective)
-            group |= (1L << state->group);
+            group |= XkbGroupBit(state->group);
         on = on || (((map->groups & group) != 0) || (map->groups == 0));
     }
     if (map->ctrls)

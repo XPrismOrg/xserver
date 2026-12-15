@@ -525,7 +525,7 @@ XkbHandleBell(BOOL force,
 
     if ((force || (xkbi->desc->ctrls->enabled_ctrls & XkbAudibleBellMask)) &&
         (!eventOnly)) {
-        if (kbd->kbdfeed->BellProc)
+        if (kbd->kbdfeed && kbd->kbdfeed->BellProc)
             (*kbd->kbdfeed->BellProc) (percent, kbd, (void *) pCtrl, class);
     }
     interest = kbd->xkb_interest;
@@ -1054,9 +1054,7 @@ XkbRemoveResourceClient(DevicePtr inDev, XID id)
 
     found = FALSE;
 
-    if (!dev->key || !dev->key->xkbInfo)
-        return found;
-
+    /* also for devices without keys: they can be selected on as well */
     autoCtrls = autoValues = 0;
     if (dev->xkb_interest) {
         interest = dev->xkb_interest;

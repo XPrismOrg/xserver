@@ -45,6 +45,15 @@ XnsCapGrants(ClientPtr client)
     return XnsClientGrants(XnsClientPriv(client));
 }
 
+/* requests on the root window are redirected to the namespace's virtual one */
+static Bool
+XnsCapIsRoot(ClientPtr client, WindowPtr pWin)
+{
+    struct XnamespaceClientPriv *priv = XnsClientPriv(client);
+
+    return priv && priv->ns && priv->ns->rootWindow == pWin;
+}
+
 /* scoped automation: may injector inject into target's windows (target
    NULL: may it inject at all)? Its launcher's ceiling must allow
    input.inject. */
@@ -140,7 +149,7 @@ NamespaceExtensionInit(void)
           XaceRegisterCallback(XACE_SEND_ACCESS, hookSend, NULL)))
         FatalError("NamespaceExtensionInit: allocation failure\n");
 
-    XpCapSetProvider(XnsCapGrants, XnsCapLabel);
+    XpCapSetProvider(XnsCapGrants, XnsCapLabel, XnsCapIsRoot);
     XpCapSetInjectScope(XnsInjectScope);
 
     /* Do the serverClient */

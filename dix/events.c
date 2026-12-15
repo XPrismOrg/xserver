@@ -1030,6 +1030,25 @@ InputDevSpriteWindow(DeviceIntPtr pDev)
     return pDev->spriteInfo->sprite->win;
 }
 
+WindowPtr
+InputDevFocusWindow(DeviceIntPtr pDev)
+{
+    WindowPtr win = pDev->focus ? pDev->focus->win : NoneWin;
+
+    if (win == FollowKeyboardWin) {
+        DeviceIntPtr kbd = GetMaster(pDev, MASTER_KEYBOARD);
+
+        if (kbd && kbd != pDev && kbd->focus)
+            win = kbd->focus->win;
+        /* that one may follow the core keyboard, which follows nobody */
+        if (win == FollowKeyboardWin)
+            win = inputInfo.keyboard->focus->win;
+        if (win == FollowKeyboardWin)
+            win = NoneWin;
+    }
+    return win;
+}
+
 /**
  * @return current sprite cursor.
  */
@@ -1739,7 +1758,7 @@ ActivateKeyboardGrab(DeviceIntPtr keybd, GrabPtr grab, TimeStamp time,
     else
         oldWin = keybd->spriteInfo->sprite->win;
     if (oldWin == FollowKeyboardWin)
-        oldWin = master_keyboard->focus->win;
+        oldWin = InputDevFocusWindow(master_keyboard);
     if (keybd->valuator)
         keybd->valuator->motionHintWindow = NullWindow;
     if (oldWin &&
@@ -1792,7 +1811,7 @@ DeactivateKeyboardGrab(DeviceIntPtr keybd)
         focusWin = NullWindow;
 
     if (focusWin == FollowKeyboardWin)
-        focusWin = master_keyboard->focus->win;
+        focusWin = InputDevFocusWindow(master_keyboard);
 
     DoFocusEvents(keybd, grab->window, focusWin, NotifyUngrab);
 
@@ -2596,6 +2615,17 @@ FindChildForEvent(SpritePtr pSprite, WindowPtr event)
     return child;
 }
 
+/* @pos - @origin; both can be near the end of what an FP1616 holds */
+static FP1616
+fp1616_relative(FP1616 pos, short origin)
+{
+    const int64_t rel = (int64_t) pos - (int64_t) origin * 65536;
+
+    if (rel > INT32_MAX)
+        return INT32_MAX;
+    return rel < INT32_MIN ? INT32_MIN : (FP1616) rel;
+}
+
 static void
 FixUpXI2DeviceEventFromWindow(SpritePtr pSprite, int evtype,
                               xXIDeviceEvent *event, WindowPtr pWin, Window child)
@@ -2609,8 +2639,8 @@ FixUpXI2DeviceEventFromWindow(SpritePtr pSprite, int evtype,
     }
 
     if (pSprite->hot.pScreen == pWin->drawable.pScreen) {
-        event->event_x = event->root_x - double_to_fp1616(pWin->drawable.x);
-        event->event_y = event->root_y - double_to_fp1616(pWin->drawable.y);
+        event->event_x = fp1616_relative(event->root_x, pWin->drawable.x);
+        event->event_y = fp1616_relative(event->root_y, pWin->drawable.y);
         event->child = child;
     }
     else {
@@ -2633,8 +2663,8 @@ FixUpXI2PinchEventFromWindow(SpritePtr pSprite, xXIGesturePinchEvent *event,
     event->event = pWin->drawable.id;
 
     if (pSprite->hot.pScreen == pWin->drawable.pScreen) {
-        event->event_x = event->root_x - double_to_fp1616(pWin->drawable.x);
-        event->event_y = event->root_y - double_to_fp1616(pWin->drawable.y);
+        event->event_x = fp1616_relative(event->root_x, pWin->drawable.x);
+        event->event_y = fp1616_relative(event->root_y, pWin->drawable.y);
         event->child = child;
     }
     else {
@@ -2652,8 +2682,8 @@ FixUpXI2SwipeEventFromWindow(SpritePtr pSprite, xXIGestureSwipeEvent *event,
     event->event = pWin->drawable.id;
 
     if (pSprite->hot.pScreen == pWin->drawable.pScreen) {
-        event->event_x = event->root_x - double_to_fp1616(pWin->drawable.x);
-        event->event_y = event->root_y - double_to_fp1616(pWin->drawable.y);
+        event->event_x = fp1616_relative(event->root_x, pWin->drawable.x);
+        event->event_y = fp1616_relative(event->root_y, pWin->drawable.y);
         event->child = child;
     }
     else {
@@ -4687,7 +4717,7 @@ CoreEnterLeaveEvent(DeviceIntPtr mouse,
         event.u.enterLeave.state |=
             XkbGrabStateFromRec(&keybd->key->xkbInfo->state);
     event.u.enterLeave.mode = mode;
-    focus = (keybd) ? keybd->focus->win : None;
+    focus = (keybd) ? InputDevFocusWindow(keybd) : NoneWin;
     if ((focus != NoneWin) &&
         ((pWin == focus) || (focus == PointerRootWin) || WindowIsParent(focus, pWin)))
         event.u.enterLeave.flags |= ELFlagFocus;
@@ -4773,7 +4803,7 @@ DeviceEnterLeaveEvent(DeviceIntPtr mouse,
         event->group.locked_group = kbd->key->xkbInfo->state.locked_group;
     }
 
-    focus = (kbd) ? kbd->focus->win : None;
+    focus = (kbd) ? InputDevFocusWindow(kbd) : NoneWin;
     if ((focus != NoneWin) &&
         ((pWin == focus) || (focus == PointerRootWin) || WindowIsParent(focus, pWin)))
         event->focus = TRUE;
@@ -4872,7 +4902,10 @@ SetInputFocus(ClientPtr client,
     if ((focusID == None) || (focusID == PointerRoot))
         focusWin = (WindowPtr) (long) focusID;
     else if ((focusID == FollowKeyboard) && followOK) {
-        focusWin = keybd->focus->win;
+        /* the core keyboard can't follow itself: it keeps its focus */
+        if (dev == inputInfo.keyboard)
+            return Success;
+        focusWin = InputDevFocusWindow(keybd == dev ? inputInfo.keyboard : keybd);
     }
     else {
         rc = dixLookupWindow(&focusWin, focusID, client, DixSetAttrAccess);
@@ -4893,8 +4926,10 @@ SetInputFocus(ClientPtr client,
         return Success;
     mode = (dev->deviceGrab.grab) ? NotifyWhileGrabbed : NotifyNormal;
     if (focus->win == FollowKeyboardWin) {
-        if (!ActivateFocusInGrab(dev, keybd->focus->win, focusWin))
-            DoFocusEvents(dev, keybd->focus->win, focusWin, mode);
+        WindowPtr oldWin = InputDevFocusWindow(dev);
+
+        if (!ActivateFocusInGrab(dev, oldWin, focusWin))
+            DoFocusEvents(dev, oldWin, focusWin, mode);
     }
     else {
         if (!ActivateFocusInGrab(dev, focus->win, focusWin))
@@ -4971,12 +5006,15 @@ ProcGetInputFocus(ClientPtr client)
         .revertTo = focus->revert
     };
 
-    if (focus->win == NoneWin)
+    /* the core protocol has no FollowKeyboard */
+    WindowPtr win = InputDevFocusWindow(kbd);
+
+    if (win == NoneWin)
         reply.focus = None;
-    else if (focus->win == PointerRootWin)
+    else if (win == PointerRootWin)
         reply.focus = PointerRoot;
-    else if (XpCapSeesWindow(client, focus->win))
-        reply.focus = focus->win->drawable.id;
+    else if (XpCapSeesWindow(client, win))
+        reply.focus = win->drawable.id;
     else
         reply.focus = None;     /* XPrism: another client's window */
 
@@ -5531,7 +5569,7 @@ ProcSendEvent(ClientPtr client)
     if (stuff->destination == PointerWindow)
         pWin = pSprite->win;
     else if (stuff->destination == InputFocus) {
-        WindowPtr inputFocus = (keybd) ? keybd->focus->win : NoneWin;
+        WindowPtr inputFocus = (keybd) ? InputDevFocusWindow(keybd) : NoneWin;
 
         if (inputFocus == NoneWin)
             return Success;
@@ -6168,6 +6206,11 @@ WriteEventsToClient(ClientPtr pClient, int count, xEvent *events)
 int
 SetClientPointer(ClientPtr client, DeviceIntPtr device)
 {
+    /* NULL: the pointer of a keyboard without one. A device that is switched
+       off has neither a sprite nor a keyboard. */
+    if (!device || !device->enabled)
+        return BadDevice;
+
     int rc = dixCallDeviceAccessCallback(client, device, DixUseAccess);
     if (rc != Success)
         return rc;
@@ -6201,8 +6244,9 @@ PickPointer(ClientPtr client)
         GrabPtr grab = it->deviceGrab.grab;
 
         if (grab && grab->grabtype == CORE && SameClient(grab, client)) {
-            it = GetMaster(it, MASTER_POINTER);
-            return it;          /* Always return a core grabbed device */
+            DeviceIntPtr ptr = GetMaster(it, MASTER_POINTER);
+            if (ptr)
+                return ptr;     /* Always return a core grabbed device */
         }
     }
 
@@ -6229,12 +6273,8 @@ PickKeyboard(ClientPtr client)
     DeviceIntPtr ptr = PickPointer(client);
     DeviceIntPtr kbd = GetMaster(ptr, MASTER_KEYBOARD);
 
-    if (!kbd) {
-        ErrorF("[dix] ClientPointer not paired with a keyboard. This "
-               "is a bug.\n");
-    }
-
-    return kbd;
+    /* the keyboard of a pair can be switched off, or not be on yet */
+    return kbd ? kbd : inputInfo.keyboard;
 }
 
 /* A client that has one or more core grabs does not get core events from
