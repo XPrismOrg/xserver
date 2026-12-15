@@ -96,15 +96,16 @@ jobs:
 
     # The whole test suite again, with AddressSanitizer and
     # UndefinedBehaviorSanitizer: the first memory error or undefined
-    # behaviour fails the job. XTS and piglit skip here (their checkouts
+    # behaviour, and memory never freed, fails the job. XTS and piglit skip here (their checkouts
     # are only known to the prereq step). XSERVER_ASAN=1 also runs the
     # pyxtest cases marked "asan", whose bugs only show when ASan aborts.
     sanitizers:
         runs-on: ubuntu-latest
         timeout-minutes: 90
         env:
-            MESON_ARGS: -Dprefix=/usr -Dxephyr=true -Dxorg=true -Dxvfb=true -Db_sanitize=address,undefined
-            ASAN_OPTIONS: detect_leaks=0:log_path=/tmp/san
+            MESON_ARGS: -Dprefix=/usr -Dxephyr=true -Dxorg=true -Dxvfb=true -Dseatd_libseat=false -Db_sanitize=address,undefined
+            ASAN_OPTIONS: detect_leaks=1:log_path=/tmp/san
+            LSAN_OPTIONS: suppressions=${{ github.workspace }}/test/lsan.supp:print_suppressions=0
             UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1:log_path=/tmp/san
             XSERVER_ASAN: 1
             LIBGL_ALWAYS_SOFTWARE: 1
@@ -120,7 +121,9 @@ jobs:
                 export XTEST_DIR="$X11_BUILD_DIR/xts" PIGLIT_DIR="$X11_BUILD_DIR/piglit" GOXPROTO_DIR="$X11_BUILD_DIR/goxproto"
                 .github/scripts/ubuntu/install-prereq.sh
             - name: build
-              run: .github/scripts/meson-build.sh
+              run: |
+                sudo apt-get install -y libseat-dev     # for os/pal; Xorg itself uses logind
+                ASAN_OPTIONS=detect_leaks=0 .github/scripts/meson-build.sh
             - name: test
               run: meson test -C "$MESON_BUILDDIR" --timeout-multiplier 4 --print-errorlogs
             # a few minutes of random requests (test/fuzz); always the same seeds
