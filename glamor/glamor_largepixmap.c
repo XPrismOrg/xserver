@@ -26,8 +26,8 @@ __glamor_large(glamor_pixmap_private *pixmap_priv) {
  * start at (0,0).
  */
 #if 0
-//#define DEBUGF(str, ...)  do {} while(0)
-#define DEBUGF(str, ...) ErrorF((str), ##__VA_ARGS__)
+//#define DEBUGF(...)  do {} while(0)
+#define DEBUGF(...) ErrorF(__VA_ARGS__)
 //#define DEBUGRegionPrint(x) do {} while (0)
 #define DEBUGRegionPrint RegionPrint
 #endif

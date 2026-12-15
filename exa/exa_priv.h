@@ -229,7 +229,7 @@ extern DevPrivateKeyRec exaScreenPrivateKeyRec;
 }
 
 #define swap(priv, real, mem) {\
-    typeof((real)->mem) tmp = (priv)->Saved##mem; \
+    __typeof__((real)->mem) tmp = (priv)->Saved##mem; \
     (priv)->Saved##mem = (real)->mem; \
     (real)->mem = tmp; \
 }

@@ -220,7 +220,7 @@ glamor_validate_gc(GCPtr gc, unsigned long changes, DrawablePtr drawable)
                 && FbEvenTile(gc->tile.pixmap->drawable.width *
                               drawable->bitsPerPixel)) {
                 glamor_fallback
-                    ("GC %p tile changed %p.\n", gc, gc->tile.pixmap);
+                    ("GC %p tile changed %p.\n", (void *) gc, (void *) gc->tile.pixmap);
                 if (glamor_prepare_access
                     (&gc->tile.pixmap->drawable, GLAMOR_ACCESS_RW)) {
                     fbPadPixmap(gc->tile.pixmap);
@@ -311,7 +311,7 @@ glamor_bitmap_to_region(PixmapPtr pixmap)
 {
     RegionPtr ret;
 
-    glamor_fallback("pixmap %p \n", pixmap);
+    glamor_fallback("pixmap %p \n", (void *) pixmap);
     if (!glamor_prepare_access(&pixmap->drawable, GLAMOR_ACCESS_RO))
         return NULL;
     ret = fbPixmapToRegion(pixmap);

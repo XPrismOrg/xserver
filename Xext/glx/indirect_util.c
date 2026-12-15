@@ -252,16 +252,26 @@ get_decode_index(const struct __glXDispatchInfo *dispatch_info, unsigned opcode)
     return -1;
 }
 
-void *
-__glXGetProtocolDecodeFunction(const struct __glXDispatchInfo *dispatch_info,
-                               int opcode, int swapped_version)
+__GLXdispatchRenderProcPtr
+__glXGetRenderDecodeFunction(const struct __glXDispatchInfo *dispatch_info,
+                             int opcode, int swapped_version)
 {
     const int func_index = get_decode_index(dispatch_info, opcode);
 
     return (func_index < 0)
         ? NULL
-        : (void *) dispatch_info->
-        dispatch_functions[func_index][swapped_version];
+        : dispatch_info->dispatch_functions.render[func_index][swapped_version];
+}
+
+__GLXdispatchSingleProcPtr
+__glXGetRequestDecodeFunction(const struct __glXDispatchInfo *dispatch_info,
+                              int opcode, int swapped_version)
+{
+    const int func_index = get_decode_index(dispatch_info, opcode);
+
+    return (func_index < 0)
+        ? NULL
+        : dispatch_info->dispatch_functions.single[func_index][swapped_version];
 }
 
 int

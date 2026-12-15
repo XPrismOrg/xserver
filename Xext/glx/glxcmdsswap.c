@@ -703,9 +703,8 @@ __glXDispSwap_VendorPrivate(__GLXclientState * cl, GLbyte * pc)
 
     vendorcode = req->vendorCode;
 
-    proc = (__GLXdispatchVendorPrivProcPtr)
-        __glXGetProtocolDecodeFunction(&VendorPriv_dispatch_info,
-                                       vendorcode, 1);
+    proc = __glXGetRequestDecodeFunction(&VendorPriv_dispatch_info,
+                                         vendorcode, 1);
     if (proc != NULL) {
         return (*proc) (cl, (GLbyte *) req);
     }
@@ -730,9 +729,8 @@ __glXDispSwap_VendorPrivateWithReply(__GLXclientState * cl, GLbyte * pc)
 
     vendorcode = req->vendorCode;
 
-    proc = (__GLXdispatchVendorPrivProcPtr)
-        __glXGetProtocolDecodeFunction(&VendorPriv_dispatch_info,
-                                       vendorcode, 1);
+    proc = __glXGetRequestDecodeFunction(&VendorPriv_dispatch_info,
+                                         vendorcode, 1);
     if (proc != NULL) {
         return (*proc) (cl, (GLbyte *) req);
     }

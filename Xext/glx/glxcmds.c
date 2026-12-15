@@ -1970,9 +1970,8 @@ __glXDisp_Render(__GLXclientState * cl, GLbyte * pc)
          ** Check for core opcodes and grab entry data.
          */
         err = __glXGetProtocolSizeData(&Render_dispatch_info, opcode, &entry);
-        proc = (__GLXdispatchRenderProcPtr)
-            __glXGetProtocolDecodeFunction(&Render_dispatch_info,
-                                           opcode, client->swapped);
+        proc = __glXGetRenderDecodeFunction(&Render_dispatch_info,
+                                            opcode, client->swapped);
 
         if ((err < 0) || (proc == NULL)) {
             client->errorValue = commandsDone;
@@ -2219,9 +2218,8 @@ __glXDisp_RenderLarge(__GLXclientState * cl, GLbyte * pc)
              */
             opcode = hdr->opcode;
 
-            proc = (__GLXdispatchRenderProcPtr)
-                __glXGetProtocolDecodeFunction(&Render_dispatch_info, opcode,
-                                               client->swapped);
+            proc = __glXGetRenderDecodeFunction(&Render_dispatch_info, opcode,
+                                                client->swapped);
             if (proc == NULL) {
                 client->errorValue = opcode;
                 return __glXError(GLXBadLargeRequest);
@@ -2263,9 +2261,8 @@ __glXDisp_VendorPrivate(__GLXclientState * cl, GLbyte * pc)
 
     REQUEST_AT_LEAST_SIZE(xGLXVendorPrivateReq);
 
-    proc = (__GLXdispatchVendorPrivProcPtr)
-        __glXGetProtocolDecodeFunction(&VendorPriv_dispatch_info,
-                                       vendorcode, 0);
+    proc = __glXGetRequestDecodeFunction(&VendorPriv_dispatch_info,
+                                         vendorcode, 0);
     if (proc != NULL) {
         return (*proc) (cl, (GLbyte *) req);
     }
@@ -2284,9 +2281,8 @@ __glXDisp_VendorPrivateWithReply(__GLXclientState * cl, GLbyte * pc)
 
     REQUEST_AT_LEAST_SIZE(xGLXVendorPrivateReq);
 
-    proc = (__GLXdispatchVendorPrivProcPtr)
-        __glXGetProtocolDecodeFunction(&VendorPriv_dispatch_info,
-                                       vendorcode, 0);
+    proc = __glXGetRequestDecodeFunction(&VendorPriv_dispatch_info,
+                                         vendorcode, 0);
     if (proc != NULL) {
         return (*proc) (cl, (GLbyte *) req);
     }

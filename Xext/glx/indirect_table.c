@@ -72,7 +72,7 @@ static const int_fast16_t Single_dispatch_tree[24] = {
 
 };
 
-static const void *Single_function_table[112][2] = {
+static const __GLXdispatchSingleProcPtr Single_function_table[112][2] = {
     /* [  0] =     0 */ {NULL, NULL},
     /* [  1] =     1 */ {__glXDisp_Render, __glXDispSwap_Render},
     /* [  2] =     2 */ {__glXDisp_RenderLarge, __glXDispSwap_RenderLarge},
@@ -228,7 +228,7 @@ static const void *Single_function_table[112][2] = {
 const struct __glXDispatchInfo Single_dispatch_info = {
     8,
     Single_dispatch_tree,
-    Single_function_table,
+    { .single = Single_function_table },
     NULL,
     NULL
 };
@@ -370,7 +370,7 @@ static const int_fast16_t Render_dispatch_tree[92] = {
 
 };
 
-static const void *Render_function_table[408][2] = {
+static const __GLXdispatchRenderProcPtr Render_function_table[408][2] = {
     /* [  0] =     0 */ {NULL, NULL},
     /* [  1] =     1 */ {__glXDisp_CallList, __glXDispSwap_CallList},
     /* [  2] =     2 */ {__glXDisp_CallLists, __glXDispSwap_CallLists},
@@ -1397,7 +1397,7 @@ static const gl_proto_size_func Render_size_func_table[68] = {
 const struct __glXDispatchInfo Render_dispatch_info = {
     13,
     Render_dispatch_tree,
-    Render_function_table,
+    { .render = Render_function_table },
     Render_size_table,
     Render_size_func_table
 };
@@ -1651,7 +1651,7 @@ static const int_fast16_t VendorPriv_dispatch_tree[152] = {
 
 };
 
-static const void *VendorPriv_function_table[104][2] = {
+static const __GLXdispatchVendorPrivProcPtr VendorPriv_function_table[104][2] = {
     /* [  0] =     0 */ {NULL, NULL},
     /* [  1] =     1 */ {__glXDisp_GetConvolutionFilterEXT,
                          __glXDispSwap_GetConvolutionFilterEXT},
@@ -1803,7 +1803,7 @@ static const void *VendorPriv_function_table[104][2] = {
 const struct __glXDispatchInfo VendorPriv_dispatch_info = {
     17,
     VendorPriv_dispatch_tree,
-    VendorPriv_function_table,
+    { .single = VendorPriv_function_table },
     NULL,
     NULL
 };

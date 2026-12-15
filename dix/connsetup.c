@@ -101,7 +101,7 @@ void x_rpcbuf_write_xWindowRoot(x_rpcbuf_t *rpcbuf, ScreenPtr pScreen)
         .nDepths = pScreen->numDepths,
     };
     x_rpcbuf_write_CARD8s(rpcbuf, (CARD8*)&root, sizeof(root));
-};
+}
 
 void x_rpcbuf_write_xDepth(x_rpcbuf_t *rpcbuf, DepthPtr pDepth)
 {
