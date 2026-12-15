@@ -240,7 +240,8 @@ compRedirectWindow(ClientPtr pClient, WindowPtr pWin, int update)
         status = BadAlloc;
     }
 
-    if (anyMarked) {
+    /* if the redirection failed, freeing it has validated the tree already */
+    if (anyMarked && pLayerWin->parent->valdata) {
         compHandleMarkedWindows(pWin, pLayerWin);
     }
 

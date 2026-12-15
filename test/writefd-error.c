@@ -41,8 +41,15 @@ test_writefd_queue_failure_marks_client_exception(void)
 {
     ClientRec client = { 0 };
     OsCommRec oc = { 0 };
+    int conn;   /* never looked at: sending is wrapped */
 
     client.osPrivate = &oc;
+
+    /* aborted: there is no connection any more */
+    assert(WriteFdToClient(&client, 10, FALSE) < 0);
+    assert(client.noClientException == Success);
+
+    oc.trans_conn = (XtransConnInfo) &conn;
 
     writefd_test_inject_failure = true;
     writefd_test_errno = ENOMEM;

@@ -260,23 +260,27 @@ FreeGlyph(GlyphPtr glyph, int format)
     CheckDuplicates(&globalGlyphs[format], "FreeGlyph");
     BUG_RETURN(glyph->refcnt == 0);
     if (--glyph->refcnt == 0) {
-        GlyphRefPtr gr;
-        int i;
-        int first;
-        CARD32 signature;
+        GlyphRefPtr gr = NULL;
 
-        first = -1;
+#ifdef CHECK_DUPLICATES
+        int i, first = -1;
+
         for (i = 0; i < globalGlyphs[format].hashSet->size; i++)
             if (globalGlyphs[format].table[i].glyph == glyph) {
                 if (first != -1)
                     DuplicateRef(glyph, "FreeGlyph check");
                 first = i;
             }
+#endif
 
-        signature = GlyphSignature(glyph->sha1);
-        gr = FindGlyphRef(&globalGlyphs[format], signature, TRUE, glyph->sha1);
-        if (gr - globalGlyphs[format].table != first)
+        /* no table yet: adding the first glyphs of this format failed */
+        if (globalGlyphs[format].hashSet)
+            gr = FindGlyphRef(&globalGlyphs[format], GlyphSignature(glyph->sha1),
+                              TRUE, glyph->sha1);
+#ifdef CHECK_DUPLICATES
+        if (first != -1 && gr - globalGlyphs[format].table != first)
             DuplicateRef(glyph, "Found wrong one");
+#endif
         if (gr && gr->glyph == glyph) {
             gr->glyph = DeletedGlyph;
             gr->signature = 0;

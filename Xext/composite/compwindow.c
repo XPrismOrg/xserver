@@ -714,7 +714,7 @@ CompositeRealChildHead(WindowPtr pWin)
 
         /* First child is the screen saver; see if next child is the overlay */
         pChildBefore = pWin->firstChild;
-        pChild = pChildBefore->nextSib;
+        pChild = pChildBefore ? pChildBefore->nextSib : NullWindow;
     } else {
         pChildBefore = NullWindow;
         pChild = pWin->firstChild;

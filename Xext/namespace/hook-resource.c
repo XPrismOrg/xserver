@@ -20,6 +20,16 @@ static int checkAllowed(Mask requested, Mask allowed) {
     return ((requested & allowed) == requested);
 }
 
+static bool XnsIsVirtualRoot(WindowPtr pWin)
+{
+    struct Xnamespace *walk;
+
+    xorg_list_for_each_entry(walk, &ns_list, entry)
+        if (walk->rootWindow == pWin && pWin->parent)
+            return true;
+    return false;
+}
+
 void hookResourceAccess(CallbackListPtr *pcbl, void *unused, void *calldata)
 {
     XNS_HOOK_HEAD(XaceResourceAccessRec);
@@ -29,6 +39,14 @@ void hookResourceAccess(CallbackListPtr *pcbl, void *unused, void *calldata)
     // server can do anything
     if (param->client == serverClient)
         goto pass;
+
+    // The virtual roots are ours: nobody may destroy them, or move them into
+    // a window that is destroyed later. ns->rootWindow would be left dangling.
+    if (param->rtype == X11_RESTYPE_WINDOW &&
+        ((param->access_mode & DixDestroyAccess) ||
+         (client->majorOp == X_ReparentWindow && (param->access_mode & DixManageAccess))) &&
+        XnsIsVirtualRoot((WindowPtr) param->res))
+        goto reject;
 
     // no restriction on super power
     if (subj->ns->superPower)

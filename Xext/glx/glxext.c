@@ -353,7 +353,9 @@ vendorForScreen(ClientPtr client, int screen)
 {
     screen = maybe_swap32(client, screen);
 
-    return glxServer.getVendorForScreen(client, dixGetScreenPtr(screen));
+    ScreenPtr pScreen = dixGetScreenPtr(screen);
+
+    return pScreen ? glxServer.getVendorForScreen(client, pScreen) : NULL;
 }
 
 /* this ought to be generated */
