@@ -34,6 +34,8 @@
 
 #include <inttypes.h>
 
+#include "glxserver.h"
+
 /**
  */
 struct __glXDispatchInfo {
@@ -52,8 +54,16 @@ struct __glXDispatchInfo {
      * search tree (i.e., \c dispatch_tree).  The first element in each pair
      * is the non-byte-swapped version, and the second element is the
      * byte-swapped version.
+     *
+     * Render commands take the command data alone; single and vendor
+     * private requests also take the client. Use the lookup function for
+     * the table at hand: __glXGetRenderDecodeFunction() or
+     * __glXGetRequestDecodeFunction().
      */
-    const void *(*dispatch_functions)[2];
+    union {
+        const __GLXdispatchRenderProcPtr (*render)[2];
+        const __GLXdispatchSingleProcPtr (*single)[2];
+    } dispatch_functions;
 
     /**
      * Pointer to size validation data.  This table is indexed with the same

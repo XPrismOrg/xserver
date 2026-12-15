@@ -38,7 +38,7 @@ glamor_fixup_window_pixmap(DrawablePtr pDrawable, PixmapPtr *ppPixmap)
     if (pPixmap->drawable.bitsPerPixel != pDrawable->bitsPerPixel) {
         pixmap_priv = glamor_get_pixmap_private(pPixmap);
         if (!GLAMOR_PIXMAP_PRIV_HAS_FBO(pixmap_priv)) {
-            glamor_fallback("pixmap %p has no fbo\n", pPixmap);
+            glamor_fallback("pixmap %p has no fbo\n", (void *) pPixmap);
             goto fail;
         }
         glamor_debug_output(GLAMOR_DEBUG_UNIMPL, "To be implemented.\n");

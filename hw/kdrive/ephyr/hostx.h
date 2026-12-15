@@ -35,10 +35,14 @@
 #define EPHYR_WANT_DEBUG 0
 
 #if (EPHYR_WANT_DEBUG)
-#define EPHYR_DBG(x, a...) \
- fprintf(stderr, __FILE__ ":%d,%s() " x "\n", __LINE__, __func__, ##a)
+#define EPHYR_DBG(...) \
+ do { \
+     fprintf(stderr, "%s:%d,%s() ", __FILE__, __LINE__, __func__); \
+     fprintf(stderr, __VA_ARGS__); \
+     fputc('\n', stderr); \
+ } while (0)
 #else
-#define EPHYR_DBG(x, a...) do {} while (0)
+#define EPHYR_DBG(...) do {} while (0)
 #endif
 
 typedef struct EphyrHostXVars EphyrHostXVars;

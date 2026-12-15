@@ -56,13 +56,7 @@ SOFTWARE.
 
 #include <stdbool.h>
 #include <stdio.h>
-#ifdef _XOPEN_SOURCE
 #include <math.h>
-#else
-#define _XOPEN_SOURCE           /* to get prototype for hypot on some systems */
-#include <math.h>
-#undef _XOPEN_SOURCE
-#endif
 #include <X11/X.h>
 
 #include "mi/mi_priv.h"

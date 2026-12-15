@@ -42,9 +42,16 @@ extern void __glXSendReplySwap(ClientPtr client, const void *data,
 
 struct __glXDispatchInfo;
 
-extern void *__glXGetProtocolDecodeFunction(const struct __glXDispatchInfo
-                                            *dispatch_info, int opcode,
-                                            int swapped_version);
+/* Look up the handler of a command in Render_dispatch_info. */
+extern __GLXdispatchRenderProcPtr
+__glXGetRenderDecodeFunction(const struct __glXDispatchInfo *dispatch_info,
+                             int opcode, int swapped_version);
+
+/* Look up the handler of a request in Single_dispatch_info or
+ * VendorPriv_dispatch_info. */
+extern __GLXdispatchSingleProcPtr
+__glXGetRequestDecodeFunction(const struct __glXDispatchInfo *dispatch_info,
+                              int opcode, int swapped_version);
 
 extern int __glXGetProtocolSizeData(const struct __glXDispatchInfo
                                     *dispatch_info, int opcode,

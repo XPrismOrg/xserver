@@ -42,8 +42,8 @@
 #include "glamor_priv.h"
 #include "fbpict.h"
 #if 0
-//#define DEBUGF(str, ...)  do {} while(0)
-#define DEBUGF(str, ...) ErrorF((str), ##__VA_ARGS__)
+//#define DEBUGF(...)  do {} while(0)
+#define DEBUGF(...) ErrorF(__VA_ARGS__)
 //#define DEBUGRegionPrint(x) do {} while (0)
 #define DEBUGRegionPrint RegionPrint
 #endif
@@ -1854,15 +1854,15 @@ glamor_composite(CARD8 op,
 
     glamor_fallback
         ("from picts %p:%p %dx%d / %p:%p %d x %d (%c,%c)  to pict %p:%p %dx%d (%c)\n",
-         source, source->pDrawable,
+         (void *) source, (void *) source->pDrawable,
          source->pDrawable ? source->pDrawable->width : 0,
-         source->pDrawable ? source->pDrawable->height : 0, mask,
-         (!mask) ? NULL : mask->pDrawable,
+         source->pDrawable ? source->pDrawable->height : 0, (void *) mask,
+         (!mask) ? NULL : (void *) mask->pDrawable,
          (!mask || !mask->pDrawable) ? 0 : mask->pDrawable->width,
          (!mask || !mask->pDrawable) ? 0 : mask->pDrawable->height,
          glamor_get_picture_location(source),
          glamor_get_picture_location(mask),
-         dest, dest->pDrawable,
+         (void *) dest, (void *) dest->pDrawable,
          dest->pDrawable->width, dest->pDrawable->height,
          glamor_get_picture_location(dest));
 

@@ -938,7 +938,7 @@ void xf86platformPrimary(void)
 }
 
 char *
-_xf86_get_platform_device_attrib(struct xf86_platform_device *device, int attrib, int (*fake)[0])
+_xf86_get_platform_device_attrib(struct xf86_platform_device *device, int attrib, int (*fake)[1])
 {
     switch (attrib) {
     case ODEV_ATTRIB_PATH:
@@ -956,7 +956,7 @@ _xf86_get_platform_device_attrib(struct xf86_platform_device *device, int attrib
 }
 
 int
-_xf86_get_platform_device_int_attrib(struct xf86_platform_device *device, int attrib, int (*fake)[0])
+_xf86_get_platform_device_int_attrib(struct xf86_platform_device *device, int attrib, int (*fake)[1])
 {
     switch (attrib) {
     case ODEV_ATTRIB_FD:

@@ -1,7 +1,7 @@
 project('xserver', 'c',
         default_options: [
             'buildtype=debugoptimized',
-            'c_std=gnu11',
+            'c_std=c11',
             'warning_level=1',
         ],
         # YY.MM.NN, or YY.MM.NN.PP for a patch release: the NNth release
@@ -31,6 +31,20 @@ if host_machine.system() == 'windows'
 endif
 
 add_project_link_arguments('-fvisibility=hidden', language : 'c')
+
+# The compiler runs in ISO C mode (c_std=c11), where the system headers
+# declare nothing beyond ISO C unless asked. Ask for POSIX and the system's
+# own interfaces. Pass feature_macros to every compiler check that looks at
+# what a header declares (has_header_symbol(), has_type(), ...) as well:
+# meson runs the checks without the project arguments, so without it a check
+# fails and the feature is left out of the build with no error.
+feature_macros = ['-D_GNU_SOURCE=1']
+if host_machine.system() == 'netbsd'
+    feature_macros += '-D_NETBSD_SOURCE=1'
+elif host_machine.system() == 'sunos'
+    feature_macros += '-D__EXTENSIONS__=1'
+endif
+add_project_arguments(feature_macros, language: 'c')
 
 # global config data -- needs to be declared early
 conf_data = configuration_data()
@@ -279,7 +293,7 @@ have_AF_INET6 = cc.compiles('''
 #else
 #include <sys/socket.h>
 #endif
-int main(void) { int foo = AF_INET6; return foo; }''')
+int main(void) { int foo = AF_INET6; return foo; }''', args: feature_macros)
 if get_option('ipv6') == 'auto'
     build_ipv6 = cc.has_function('getaddrinfo') and have_AF_INET6
 else

@@ -462,8 +462,8 @@ xorgGlxGetDispatchAddress(CARD8 minorOpcode, CARD32 vendorCode)
         return NULL;
 
     /* we only support some vendor private requests */
-    if (!__glXGetProtocolDecodeFunction(&VendorPriv_dispatch_info, vendorCode,
-                                        FALSE))
+    if (!__glXGetRequestDecodeFunction(&VendorPriv_dispatch_info, vendorCode,
+                                       FALSE))
         return NULL;
 
     return xorgGlxThunkRequest;
@@ -722,8 +722,8 @@ __glXDispatch(ClientPtr client)
     /*
      ** Use the opcode to index into the procedure table.
      */
-    proc = __glXGetProtocolDecodeFunction(&Single_dispatch_info, opcode,
-                                          client->swapped);
+    proc = __glXGetRequestDecodeFunction(&Single_dispatch_info, opcode,
+                                         client->swapped);
     if (proc != NULL)
         retval = (*proc) (cl, (GLbyte *) stuff);
 
