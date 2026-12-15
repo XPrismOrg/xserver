@@ -344,6 +344,17 @@ TouchFeedbackPointer(DeviceIntPtr dev, const DeviceEvent *event)
 }
 
 void
+TouchFeedbackDetach(DeviceIntPtr dev)
+{
+    for (int i = 0; i < MAX_EFFECTS; i++) {
+        if (effects[i].down && effects[i].source == dev->id) {
+            effects[i].down = FALSE;
+            effects[i].end = GetTimeInMillis();
+        }
+    }
+}
+
+void
 TouchFeedbackReset(void)
 {
     if (timer) {

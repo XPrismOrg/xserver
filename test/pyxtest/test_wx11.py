@@ -547,6 +547,52 @@ EndSection
             time.sleep(0.05)
         assert set(_children(conn)) == before
 
+    @pytest.mark.parametrize("how", ["grab", "detach"])
+    def test_touch_feedback_goes_when_the_device_is_detached(self, xserver, client, touch, how):
+        """The master does not hear of the finger going up then; the effect
+        stayed on the screen."""
+        c, window = _shown(xserver, client, "detached target", "--touch")
+        _move(xserver, window, 100, 110)
+        conn = RawX11Connection(xserver.display_num)
+        owner = conn.create_window()
+        selection = conn.intern_atom("_NET_WM_CM_S0")
+        conn.send_request(struct.pack("<BxHIII", 22, 4, owner, selection, 0))
+        opcode = conn.query_extension(Extension.XI).opcode
+        _reply(conn, conn.send_request(xi.XIQueryVersionRequest(opcode, 2, 2)))
+        device = self._touchscreen_id(conn, opcode)
+        before = set(_children(conn))
+        touch(18, 42, 118, 126)
+        c.wait_for("touch down 0 toplevel 18 16")
+        assert len(set(_children(conn)) - before) == 1
+        if how == "grab":       # XIGrabDevice: async, button presses
+            grab = _reply(conn, conn.send_request(struct.pack(
+                "<BBHIIIHBBBxHI", opcode, 51, 7, conn.root_window, 0, 0, device, 1, 1, 0, 1,
+                1 << 4)))
+            assert grab.data[8] == 0
+        else:                   # XIChangeHierarchy: XIDetachSlave
+            conn.send_request(struct.pack("<BBHB3xHHHxx", opcode, 43, 4, 1, 4, 2, device))
+            c.wait_for("touch")     # up or cancel: the client hears of it
+        touch(20, 42, 118, 126)
+        end = time.monotonic() + 2
+        while set(_children(conn)) != before and time.monotonic() < end:
+            time.sleep(0.05)
+        assert set(_children(conn)) == before
+
+    @staticmethod
+    def _touchscreen_id(conn, opcode):
+        devices = _reply(conn, conn.send_request(struct.pack("<BBHHxx", opcode, 48, 2, 0)))
+        count = struct.unpack_from("<H", devices.data, 8)[0]
+        offset = 32
+        for _ in range(count):
+            device, _, _, classes, name_len = struct.unpack_from("<5H", devices.data, offset)
+            offset += 12
+            if devices.data[offset:offset + name_len] == b"Test Touchscreen":
+                return device
+            offset += (name_len + 3) & ~3
+            for _ in range(classes):
+                offset += 4 * struct.unpack_from("<H", devices.data, offset + 2)[0]
+        pytest.fail("inputtest touchscreen is missing")
+
     def test_device_can_be_disabled_and_enabled(self, xserver, client, touchscreen):
         c, _ = _shown(xserver, client, "touch capability", "--touch")
         pointer, window = _shown(xserver, client, "cancelled press target")
@@ -555,20 +601,7 @@ EndSection
         conn = RawX11Connection(xserver.display_num)
         opcode = conn.query_extension(Extension.XI).opcode
         _reply(conn, conn.send_request(xi.XIQueryVersionRequest(opcode, 2, 2)))
-        devices = _reply(conn, conn.send_request(struct.pack("<BBHHxx", opcode, 48, 2, 0)))
-        count = struct.unpack_from("<H", devices.data, 8)[0]
-        offset = 32
-        for _ in range(count):
-            device, _, _, classes, name_len = struct.unpack_from("<5H", devices.data, offset)
-            offset += 12
-            if devices.data[offset:offset + name_len] == b"Test Touchscreen":
-                break
-            offset += (name_len + 3) & ~3
-            for _ in range(classes):
-                offset += 4 * struct.unpack_from("<H", devices.data, offset + 2)[0]
-        else:
-            pytest.fail("inputtest touchscreen is missing")
-
+        device = self._touchscreen_id(conn, opcode)
         enabled = conn.intern_atom("Device Enabled")
         integer = conn.intern_atom("INTEGER")
 
