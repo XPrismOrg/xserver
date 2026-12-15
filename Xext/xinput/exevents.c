@@ -2991,7 +2991,11 @@ SendEvent(ClientPtr client, DeviceIntPtr d, Window dest, Bool propagate,
 {
     WindowPtr pWin;
     WindowPtr effectiveFocus = NullWindow;      /* only set if dest==InputFocus */
-    WindowPtr spriteWin = InputDevSpriteWindow(d);
+    WindowPtr spriteWin = d->spriteInfo->sprite ? InputDevSpriteWindow(d) : NullWindow;
+
+    /* a disabled device isn't anywhere */
+    if (!spriteWin && (dest == PointerWindow || dest == InputFocus))
+        return Success;
 
     if (dest == PointerWindow)
         pWin = spriteWin;
@@ -3161,9 +3165,12 @@ DeleteDeviceFromAnyExtEvents(WindowPtr pWin, DeviceIntPtr dev)
 
             if (!kbd || (kbd == dev && kbd != inputInfo.keyboard))
                 kbd = inputInfo.keyboard;
-            if (kbd->focus->win) {
-                if (!ActivateFocusInGrab(dev, pWin, kbd->focus->win))
-                    DoFocusEvents(dev, pWin, kbd->focus->win, focusEventMode);
+            /* the core keyboard itself has nothing to follow */
+            WindowPtr win = kbd == dev ? NoneWin : InputDevFocusWindow(kbd);
+
+            if (win != NoneWin) {
+                if (!ActivateFocusInGrab(dev, pWin, win))
+                    DoFocusEvents(dev, pWin, win, focusEventMode);
                 dev->focus->win = FollowKeyboardWin;
                 dev->focus->traceGood = 0;
             }

@@ -59,12 +59,16 @@ int XpCapFromName(const char *name);
 /**
  * Policy provider. grants() returns the capabilities @p client holds;
  * label() writes a short human-readable description of the client's
- * confinement (e.g. namespace and app id) for log messages.
+ * confinement (e.g. namespace and app id) for log messages;
+ * is_root() tells whether a window that isn't a screen's root stands in for
+ * it for @p client, so that the same rules apply.
  * Only one provider at a time; NULL procs remove it.
  */
 typedef uint32_t (*XpCapGrantsProc)(ClientPtr client);
 typedef void (*XpCapLabelProc)(ClientPtr client, char *buf, size_t len);
-void XpCapSetProvider(XpCapGrantsProc grants, XpCapLabelProc label);
+typedef Bool (*XpCapIsRootProc)(ClientPtr client, WindowPtr pWin);
+void XpCapSetProvider(XpCapGrantsProc grants, XpCapLabelProc label,
+                      XpCapIsRootProc is_root);
 
 /**
  * Check that @p client holds @p cap, for an operation on @p target (an XID,

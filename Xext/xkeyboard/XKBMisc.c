@@ -438,8 +438,9 @@ XkbApplyCompatMapToKey(XkbDescPtr xkb, KeyCode key, XkbChangesPtr changes)
                 pActs[n] = *((XkbAction *) &interps[n]->act);
                 if ((n == 0) || ((interps[n]->match & XkbSI_LevelOneOnly) == 0)) {
                     effMods = mods;
-                    if (interps[n]->virtual_mod != XkbNoModifier)
-                        new_vmodmask |= (1 << interps[n]->virtual_mod);
+                    /* XkbNoModifier, or anything a client may have sent */
+                    if (interps[n]->virtual_mod < XkbNumVirtualMods)
+                        new_vmodmask |= (1U << interps[n]->virtual_mod);
                 }
                 _XkbSetActionKeyMods(xkb, &pActs[n], effMods);
             }

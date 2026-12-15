@@ -528,6 +528,11 @@ DisableDevice(DeviceIntPtr dev, BOOL sendevent)
     }
     input_unlock();
 
+    /* nobody's ClientPointer any more: PickPointer() finds another one */
+    for (int i = 0; i < currentMaxClients; i++)
+        if (clients[i] && clients[i]->clientPtr == dev)
+            clients[i]->clientPtr = NULL;
+
     FreeSprite(dev);
 
     LeaveWindow(dev);
@@ -2235,6 +2240,8 @@ ProcBell(ClientPtr client)
     }
 
     DeviceIntPtr keybd = PickKeyboard(client);
+    if (!keybd->kbdfeed)
+        return Success;         /* no bell to ring */
     int base = keybd->kbdfeed->ctrl.bell;
     int newpercent = (base * stuff->percent) / 100;
     if (stuff->percent < 0)
@@ -2245,7 +2252,7 @@ ProcBell(ClientPtr client)
     for (DeviceIntPtr dev = inputInfo.devices; dev; dev = dev->next) {
         if ((dev == keybd ||
              (!InputDevIsMaster(dev) && GetMaster(dev, MASTER_KEYBOARD) == keybd)) &&
-            ((dev->kbdfeed && dev->kbdfeed->BellProc) || dev->xkb_interest)) {
+            dev->kbdfeed && (dev->kbdfeed->BellProc || dev->xkb_interest)) {
 
             int rc = dixCallDeviceAccessCallback(client, dev, DixBellAccess);
             if (rc != Success)

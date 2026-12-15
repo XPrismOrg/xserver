@@ -417,6 +417,18 @@ WindowPtr InputDevSpriteWindow(DeviceIntPtr pDev)
     _X_ATTRIBUTE_NONNULL_ARG(1);
 
 /*
+ * @brief return the window that has the focus of a device
+ *
+ * Unlike dev->focus->win this is never FollowKeyboardWin: the device's
+ * master keyboard, or the core one, is asked instead.
+ *
+ * @param pDev  pointer to input device structure
+ * @return a window, NoneWin or PointerRootWin
+ */
+WindowPtr InputDevFocusWindow(DeviceIntPtr pDev)
+    _X_ATTRIBUTE_NONNULL_ARG(1);
+
+/*
  * @brief deliver a raw input device event
  *
  * @param event     pointer to raw input device event structure
