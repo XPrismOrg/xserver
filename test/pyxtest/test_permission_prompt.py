@@ -41,10 +41,22 @@ class Agent:
         ext = self.c.query_extension("X-NAMESPACE")
         assert ext
         self.op, self.event = ext.opcode, ext.first_event
+        self.early = []     # events that came while waiting for something else
 
     def request(self, minor, fmt="", *args):
         body = struct.pack("<" + fmt, *args) if fmt else b""
-        return _errors_of(self.c, struct.pack("<BBH", self.op, minor, 1 + len(body) // 4) + body)
+        self.c.send_request(struct.pack("<BBH", self.op, minor, 1 + len(body) // 4) + body)
+        seq = self.c.send_request(struct.pack("<BxH", X_GET_INPUT_FOCUS, 1))
+        errors = []
+        while True:
+            r = self.c.recv_response(timeout=5.0)
+            assert r is not None, "no answer from server"
+            if isinstance(r, X11Error):
+                errors.append(r.error_code)
+            elif r.response_type == 1 and r.sequence == seq:
+                return errors
+            else:
+                self.early.append(r)
 
     def enable(self, on=True):
         return self.request(X_XNS_SET_PERMISSION_AGENT, "BxH", int(on), 0)
@@ -57,7 +69,7 @@ class Agent:
         PermissionRequest events that came"""
         out = []
         while True:
-            r = self.c.recv_response(timeout=timeout)
+            r = self.early.pop(0) if self.early else self.c.recv_response(timeout=timeout)
             if r is None:
                 return out
             assert not isinstance(r, X11Error), r
@@ -341,6 +353,24 @@ def agent_tool(xserver, tmp_path):
 
 
 class TestAgentTool:
+    @pytest.mark.skipif(not os.path.exists("/proc/self/comm"), reason="needs /proc/PID/comm")
+    def test_command_name_has_no_escapes(self, xserver, agent_tool, tmp_path):
+        """an application picks its own name, and a question may be shown in a terminal"""
+        seen = tmp_path / "seen"
+        agent_tool(f'printf "%s|%s" "$XPRISM_COMMAND" "$XPRISM_PROMPT" > {seen}; exit 1')
+        owner, wid = _other_window(xserver)
+        comm = Path("/proc/self/comm")
+        name = comm.read_text()
+        try:
+            comm.write_text("\x1b[2J\x07evil\x7f")
+            spy = _connect(xserver, SANDBOX_COOKIE)
+            assert _outcome(spy, _inspect(spy, wid)) == BAD_ACCESS
+        finally:
+            comm.write_text(name)
+        command, prompt = seen.read_text().split("|")
+        assert command == "?[2J?evil?"
+        assert prompt.isprintable() and command in prompt
+
     def test_allow_always(self, xserver, agent_tool, tmp_path):
         seen = tmp_path / "seen"
         agent_tool(f'printf "%s|%s|%s|%s" "$XPRISM_CAPABILITY" "$XPRISM_NAMESPACE" '

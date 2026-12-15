@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <signal.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
 #include <dirent.h>
@@ -189,6 +190,35 @@ pal_cmdline_of_processes(void)
     free(name);
     free(args);
     close(pipefd[1]);       /* "read x" sees EOF and exits */
+    kill(child, SIGTERM);
+    waitpid(child, NULL, 0);
+
+    /* a child without arguments: NULL, or a string that can be read */
+    assert(pipe(pipefd) == 0);
+    child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        close(pipefd[1]);
+        dup2(pipefd[0], 0);    /* cat waits for the pipe */
+        execl("/bin/sh", "cat", (char *) NULL);
+        _exit(127);
+    }
+    close(pipefd[0]);
+    name = args = NULL;
+    for (int i = 0; i < 200; i++) {
+        pal_process_cmdline(child, &name, &args);
+        if (name && strcmp(name, "cat") == 0)
+            break;
+        free(name);
+        free(args);
+        name = args = NULL;
+        usleep(10000);
+    }
+    assert(name && strcmp(name, "cat") == 0);
+    assert(!args || args[0] == '\0');
+    free(name);
+    free(args);
+    close(pipefd[1]);
     kill(child, SIGTERM);
     waitpid(child, NULL, 0);
 }
@@ -414,6 +444,84 @@ pal_session_noop_seat(void)
     assert(ospoll_data(server_poll, seat_fd) == NULL);
 }
 
+/* what seatd says over its socket: struct proto_header, then the body */
+static void
+fake_seatd_send(int fd, uint16_t opcode, const void *body, uint16_t size)
+{
+    uint16_t header[2] = { opcode, size };
+
+    assert(write(fd, header, sizeof(header)) == sizeof(header));
+    if (size)
+        assert(write(fd, body, size) == size);
+}
+
+static void
+fake_seatd(int listener)
+{
+    uint16_t header[2];
+    struct { uint16_t len; char name[6]; } seat = { 6, "fake0" };
+    int fd = accept(listener, NULL, NULL);
+
+    if (fd < 0 || read(fd, header, sizeof(header)) != sizeof(header) || header[0] != 1)
+        _exit(1);                                       /* CLIENT_OPEN_SEAT */
+    fake_seatd_send(fd, (1 << 15) + 1, &seat, sizeof(seat));    /* SERVER_SEAT_OPENED */
+    fake_seatd_send(fd, (1 << 15) + 6, NULL, 0);        /* SERVER_ENABLE_SEAT */
+    usleep(200000);
+    _exit(0);                                           /* and it's gone */
+}
+
+static void
+pal_session_manager_goes_away(void)
+{
+    static const struct pal_session_callbacks cb = {
+        .activate = session_activate,
+        .deactivate = session_deactivate,
+    };
+    struct pal_session *s = NULL;
+    struct sockaddr_un addr = { .sun_family = AF_UNIX };
+    char dir[] = "/tmp/pal-seatd-XXXXXX";
+
+    /* a seatd of our own, never the running desktop's */
+    assert(mkdtemp(dir));
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/sock", dir);
+    int listener = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(bind(listener, (struct sockaddr *) &addr, sizeof(addr)) == 0);
+    assert(listen(listener, 1) == 0);
+    setenv("LIBSEAT_BACKEND", "seatd", 1);
+    setenv("SEATD_SOCK", addr.sun_path, 1);
+
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0)
+        fake_seatd(listener);
+    close(listener);
+
+    if (!server_poll)
+        server_poll = ospoll_create();
+    assert(server_poll);
+    activated = deactivated = 0;
+    int ret = pal_session_open(&cb, NULL, &s);
+    unlink(addr.sun_path);
+    rmdir(dir);
+    if (ret == -ENOTSUP) {      /* built without libseat */
+        kill(child, SIGKILL);
+        waitpid(child, NULL, 0);
+        return;
+    }
+    assert(ret == 0 && s);
+    int seat_fd = pal_backend_session_fd(s);
+    for (int i = 0; i < 50 && !deactivated; i++)
+        ospoll_wait(server_poll, 100);
+    assert(activated == 1 && deactivated == 1);
+    /* the closed socket is always readable: watching it, the main loop would spin */
+    assert(ospoll_data(server_poll, seat_fd) == NULL);
+    assert(pal_backend_session_fd(s) == -1);
+    int id;
+    assert(pal_session_open_device(s, "/dev/null", &id) == -EACCES && id == -1);
+    pal_session_close(s);
+    waitpid(child, NULL, 0);
+}
+
 const testfunc_t*
 pal_test(void)
 {
@@ -426,6 +534,7 @@ pal_test(void)
         pal_devices_enumerate,
         pal_devices_monitor,
         pal_session_noop_seat,
+        pal_session_manager_goes_away,
         NULL,
     };
 
