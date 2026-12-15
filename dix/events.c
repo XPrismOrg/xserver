@@ -1350,9 +1350,10 @@ ComputeFreezes(void)
             if (IsTouchEvent(event)) {
                 TouchPointInfoPtr ti =
                     TouchFindByClientID(replayDev, event->device_event.touchid);
-                BUG_WARN(!ti);
 
-                TouchListenerAcceptReject(replayDev, ti, 0, XIRejectTouch);
+                /* it may have ended while the device was frozen */
+                if (ti && ti->num_listeners > 0)
+                    TouchListenerAcceptReject(replayDev, ti, 0, XIRejectTouch);
             }
             else if (IsGestureEvent(event)) {
                 GestureInfoPtr gi =

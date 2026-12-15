@@ -1718,9 +1718,11 @@ ProcessTouchEvent(InternalEvent *ev, DeviceIntPtr dev)
         /* Active pointer grab on touch point and we get a TouchEnd - claim this
          * touchpoint accepted, otherwise clients waiting for ownership will
          * wait on this touchpoint until this client ungrabs, or the cows come
-         * home, whichever is earlier */
-        if (ti && type == ET_TouchEnd)
-            TouchListenerAcceptReject(dev, ti, 0, XIAcceptTouch);
+         * home, whichever is earlier. Nobody may have wanted the touch. */
+        if (ti && type == ET_TouchEnd) {
+            if (ti->num_listeners > 0)
+                TouchListenerAcceptReject(dev, ti, 0, XIAcceptTouch);
+        }
         else if (!ti && type != ET_TouchBegin) {
             /* Under the following circumstances we create a new touch record for an
              * existing touch:

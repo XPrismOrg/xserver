@@ -1060,7 +1060,8 @@ TouchAcceptAndEnd(DeviceIntPtr dev, int touchid)
     if (!ti)
         return;
 
-    TouchListenerAcceptReject(dev, ti, 0, XIAcceptTouch);
+    if (ti->num_listeners > 0)
+        TouchListenerAcceptReject(dev, ti, 0, XIAcceptTouch);
     if (ti->pending_finish)
         TouchEmitTouchEnd(dev, ti, 0, 0);
     if (ti->num_listeners <= 1)

@@ -571,12 +571,13 @@ EndSection
             assert grab.data[8] == 0
         else:                   # XIChangeHierarchy: XIDetachSlave
             conn.send_request(struct.pack("<BBHB3xHHHxx", opcode, 43, 4, 1, 4, 2, device))
-            c.wait_for("touch")     # up or cancel: the client hears of it
+            c.wait_for("touch up 0")
         touch(20, 42, 118, 126)
         end = time.monotonic() + 2
         while set(_children(conn)) != before and time.monotonic() < end:
             time.sleep(0.05)
         assert set(_children(conn)) == before
+        assert "BUG:" not in xserver._stderr_path.read_text()
 
     @staticmethod
     def _touchscreen_id(conn, opcode):
