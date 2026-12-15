@@ -38,7 +38,7 @@
 #define ISBITSET(x,y) ((x)[LONG(y)] & BIT(y))
 #define OFF(x)   ((x)%BITS_PER_LONG)
 #define LONG(x)  ((x)/BITS_PER_LONG)
-#define BIT(x)         (1 << OFF(x))
+#define BIT(x)         (1UL << OFF(x))
 
 typedef struct _kevdev {
     /* current device state */

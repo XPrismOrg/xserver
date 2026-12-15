@@ -14,9 +14,9 @@ import time
 from pathlib import Path
 
 import pytest
-from test_capability import (BAD_ACCESS, ROOT_COOKIE, SANDBOX_COOKIE, X_GET_INPUT_FOCUS,
+from test_capability import (BAD_ACCESS, COOKIE_PROTO, ROOT_COOKIE, SANDBOX_COOKIE, X_GET_INPUT_FOCUS,
                              X_GET_WINDOW_ATTRIBUTES, _connect, _errors_of, xserver_args)
-from xclient import PEER_PID_KNOWN, X11Error
+from xclient import PEER_PID_KNOWN, RawX11Connection, X11Error
 
 __all__ = ["xserver_args"]
 
@@ -132,6 +132,20 @@ def test_allow_once(xserver):
     (prompt,) = agent.prompts()
     assert agent.answer(prompt[0], DENY_ONCE) == []
     assert _outcome(spy, seqs) == BAD_ACCESS
+
+
+def test_swapped_client_is_refused_without_asking(xserver):
+    """Its request was swapped in place; running it again after the answer
+    swapped it twice, and it failed with BadWindow."""
+    agent = Agent(xserver)
+    assert agent.enable() == []
+    owner, wid = _other_window(xserver)
+    spy = RawX11Connection(xserver.display_num, swapped=True,
+                           auth=(COOKIE_PROTO, SANDBOX_COOKIE))
+    seqs = (spy.send_request(struct.pack(">BxHI", X_GET_WINDOW_ATTRIBUTES, 2, wid)),
+            spy.send_request(struct.pack(">BxH", X_GET_INPUT_FOCUS, 1)))
+    assert _outcome(spy, seqs) == BAD_ACCESS
+    assert agent.prompts(timeout=0.3) == []
 
 
 def test_allow_always(xserver):

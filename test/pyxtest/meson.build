@@ -65,6 +65,7 @@ if pytest.found()
         'test_glamor.py',
         'test_glx.py',
         'test_kms.py',
+        'test_log.py',
         'test_namespace.py',
         'test_namespace_listener.py',
         'test_present.py',

@@ -231,7 +231,9 @@ XpCapCheck(ClientPtr client, enum xp_cap cap, XID target)
         return Success;
 
     Bool deny = (xpCapMode == XP_CAP_MODE_ENFORCE);
-    if (deny && c && c->in_request && c->ask < 0 && prompter &&
+    /* a byte-swapped client's request was swapped in place: it can't run
+       again, so it is refused without asking */
+    if (deny && c && c->in_request && c->ask < 0 && prompter && !client->swapped &&
         prompt_cap_ok(cap) && !((c->denied | c->deny_once) & XP_CAP_BIT(cap))) {
         /* refused for now; XpCapEndRequest asks, if the request fails */
         c->ask = cap;
