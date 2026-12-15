@@ -65,6 +65,7 @@ SOFTWARE.
 #include "dix/request_priv.h"
 #include "dix/resource_priv.h"
 #include "dix/screenint_priv.h"
+#include "dix/touchfeedback.h"
 #include "include/misc.h"
 #include "mi/mi_priv.h"
 #include "os/bug_priv.h"
@@ -2603,6 +2604,8 @@ AttachDevice(ClientPtr client, DeviceIntPtr dev, DeviceIntPtr master)
         dev->spriteInfo->sprite = NULL;
     }
 
+    if (dev->master != master)
+        TouchFeedbackDetach(dev);
     dev->master = master;
 
     /* If device is set to floating, we need to create a sprite for it,
