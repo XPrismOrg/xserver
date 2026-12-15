@@ -123,6 +123,18 @@ jobs:
               run: .github/scripts/meson-build.sh
             - name: test
               run: meson test -C "$MESON_BUILDDIR" --timeout-multiplier 4 --print-errorlogs
+            # a few minutes of random requests (test/fuzz); always the same seeds
+            - name: fuzz
+              run: |
+                sudo apt-get install -y xcb-proto
+                export ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1
+                fuzz() { python3 test/fuzz/xfuzz.py --server "$MESON_BUILDDIR/hw/vfb/Xvfb" --proto /usr/share/xcb --out /tmp/xfuzz --seconds 240 "$@"; }
+                fuzz --seed 1 & a=$!
+                fuzz --seed 2 --namespace & b=$!
+                wait $a && wait $b
+            - name: fuzzer reports
+              if: failure()
+              run: cat /tmp/xfuzz/find-*.txt 2>/dev/null || true
             # the servers' own output goes to temporary files
             - name: sanitizer reports
               if: failure()
@@ -131,6 +143,55 @@ jobs:
                 cd /tmp
                 for f in $(grep -lE 'runtime error|Sanitizer|Fatal server|Caught signal|Segmentation' xserver-* 2>/dev/null | head -5); do
                     echo "=== $f"; tail -n 80 "$f"
+                done
+
+    # WX11's touchscreen tests: a real Xorg, with a dummy screen and touch
+    # events from the inputtest driver. They need root and the dummy driver,
+    # which is built here against this server.
+    touch:
+        runs-on: ubuntu-latest
+        timeout-minutes: 45
+        env:
+            DUMMY_REF: 375c5fed67faa30a4ad683bec92e2feb8712d888   # 25.0.0
+        steps:
+            - uses: actions/checkout@v6
+            - uses: ./.github/actions/ubuntu-install-pkg
+            - name: prepare build environment
+              run: |
+                MACHINE=`gcc -dumpmachine`
+                echo "PKG_CONFIG_PATH=$X11_PREFIX/share/pkgconfig:$X11_PREFIX/lib/$MACHINE/pkgconfig:$X11_PREFIX/lib/pkgconfig:$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
+            - name: X11 prereqs
+              run: .github/scripts/ubuntu/install-prereq.sh
+            - name: build the server
+              env:
+                  MESON_ARGS: -Dprefix=${{ env.X11_PREFIX }} -Dxorg=true -Dxvfb=false -Dxephyr=false -Dsuid_wrapper=false
+              run: .github/scripts/meson-build.sh --run-install
+            - name: build the dummy driver
+              run: |
+                git init -q "$RUNNER_TEMP/dummy"
+                cd "$RUNNER_TEMP/dummy"
+                git fetch -q --depth 1 https://github.com/X11Libre/xf86-video-dummy "$DUMMY_REF"
+                git checkout -q FETCH_HEAD
+                export ACLOCAL_PATH="$X11_PREFIX/share/aclocal:/usr/share/aclocal"
+                ./autogen.sh --prefix="$X11_PREFIX" --with-xorg-module-dir="$(pkg-config --variable=moduledir xorg-server)"
+                make -j"$(nproc)" install
+            - name: build WX11
+              run: |
+                sudo apt-get install -y libxkbcommon-dev
+                cargo build --locked --manifest-path wx11/Cargo.toml
+            # a skipped test means that something above is missing
+            - name: test
+              shell: bash       # with pipefail
+              run: |
+                sudo env "PATH=$PATH" WX11_REQUIRED=1 XORG_PATH="$X11_PREFIX/bin/Xorg" \
+                    WX11_TOUCH_MODULE_PATH="$(pkg-config --variable=moduledir xorg-server)" \
+                    python3 -m pytest -v -rs --server-type xorg test/pyxtest/test_wx11.py -k TestTouchscreen | tee /tmp/touch.txt
+                grep -q passed /tmp/touch.txt && ! grep -q skipped /tmp/touch.txt
+            - name: server logs
+              if: failure()
+              run: |
+                for f in $(sudo find /tmp /var/log "$X11_PREFIX/var/log" -name 'Xorg*.log*' -o -name 'xserver-*' 2>/dev/null | head -6); do
+                    echo "=== $f"; sudo tail -n 120 "$f"
                 done
 
     freebsd:
