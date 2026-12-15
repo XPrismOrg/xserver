@@ -440,11 +440,13 @@ fbSegment(DrawablePtr pDrawable,
                     clipdy = abs(new_y1 - y1);
                     if (axis == X_AXIS) {
                         doff += clipdx;
-                        err += e3 * clipdy + e1 * clipdx;
+                        err = (int) (err + (int64_t) e3 * clipdy +
+                                     (int64_t) e1 * clipdx);
                     }
                     else {
                         doff += clipdy;
-                        err += e3 * clipdx + e1 * clipdy;
+                        err = (int) (err + (int64_t) e3 * clipdx +
+                                     (int64_t) e1 * clipdy);
                     }
                 }
                 (*bres) (pDrawable, pGC, doff,

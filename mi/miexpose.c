@@ -139,18 +139,16 @@ miHandleExposures(DrawablePtr pSrcDrawable, DrawablePtr pDstDrawable,
     if (!pGC->graphicsExposures && pDstDrawable->type == DRAWABLE_PIXMAP)
         return NULL;
 
-    srcBox.x1 = srcx;
-    srcBox.y1 = srcy;
-    srcBox.x2 = srcx + width;
-    srcBox.y2 = srcy + height;
+    if (!miClampBox(&srcBox, srcx, srcy, srcx + width, srcy + height))
+        return NULL;
 
     if (pSrcDrawable->type != DRAWABLE_PIXMAP) {
         BoxRec TsrcBox;
 
-        TsrcBox.x1 = srcx + pSrcDrawable->x;
-        TsrcBox.y1 = srcy + pSrcDrawable->y;
-        TsrcBox.x2 = TsrcBox.x1 + width;
-        TsrcBox.y2 = TsrcBox.y1 + height;
+        const int tx = srcx + pSrcDrawable->x;
+        const int ty = srcy + pSrcDrawable->y;
+
+        miClampBox(&TsrcBox, tx, ty, tx + width, ty + height);
         pSrcWin = (WindowPtr) pSrcDrawable;
         if (pGC->subWindowMode == IncludeInferiors) {
             prgnSrcClip = NotClippedByChildren(pSrcWin);

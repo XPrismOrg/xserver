@@ -128,7 +128,8 @@ miFillArcDSetup(xArc * arc, miFillArcDRec * info)
 static void
 miGetArcEdge(xArc * arc, miSliceEdgePtr edge, int k, Bool top, Bool left)
 {
-    int xady, y;
+    int y;
+    int64_t xady;               /* height * 65536 does not fit an int */
 
     y = arc->height >> 1;
     if (!(arc->width & 1))
@@ -138,12 +139,12 @@ miGetArcEdge(xArc * arc, miSliceEdgePtr edge, int k, Bool top, Bool left)
         if (arc->height & 1)
             y--;
     }
-    xady = k + y * edge->dx;
+    xady = k + (int64_t) y * edge->dx;
     if (xady <= 0)
         edge->x = -((-xady) / edge->dy + 1);
     else
         edge->x = (xady - 1) / edge->dy;
-    edge->e = xady - edge->x * edge->dy;
+    edge->e = xady - (int64_t) edge->x * edge->dy;
     if ((top && (edge->dx < 0)) || (!top && (edge->dx > 0)))
         edge->e = edge->dy - edge->e + 1;
     if (left)
@@ -271,8 +272,8 @@ miGetPieEdge(xArc * arc, int angle, miSliceEdgePtr edge, Bool top, Bool left)
     k = (arc->height & 1) ? dx : 0;
     if (arc->width & 1)
         k += dy;
-    edge->dx = dx << 1;
-    edge->dy = dy << 1;
+    edge->dx = dx * 2;
+    edge->dy = dy * 2;
     miGetArcEdge(arc, edge, k, top, left);
 }
 

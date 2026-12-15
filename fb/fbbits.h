@@ -26,7 +26,10 @@
  */
 #include "fb/fb_priv.h"
 
-#define isClipped(c,ul,lr)  (((c) | ((c) - (ul)) | ((lr) - (c))) & 0x80008000)
+/* unsigned, since the two packed coordinates borrow from each other */
+#define isClipped(c,ul,lr) \
+    (((uint32_t) (c) | ((uint32_t) (c) - (uint32_t) (ul)) | \
+      ((uint32_t) (lr) - (uint32_t) (c))) & 0x80008000U)
 
 #define __FbMaskBits(x,w,l,n,r) { \
     (n) = (w); \

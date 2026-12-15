@@ -640,7 +640,9 @@ miSetShape(WindowPtr pWin, int kind)
     bool anyMarked = FALSE;
     WindowPtr pLayerWin;
 
-    if (kind != ShapeInput) {
+    /* a root window always covers its screen: there is nothing around it
+     * that could be exposed, and no parent to validate */
+    if (kind != ShapeInput && pWin->parent) {
         if (WasViewable) {
             anyMarked = (*pScreen->MarkOverlappedWindows) (pWin, pWin,
                                                            &pLayerWin);

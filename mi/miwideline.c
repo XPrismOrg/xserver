@@ -1120,19 +1120,19 @@ miLineArcI(DrawablePtr pDraw,
     bwids = twids + slw;
     y = (slw >> 1) + 1;
     if (slw & 1)
-        e = -((y << 2) + 3);
+        e = -((y * 4) + 3);
     else
-        e = -(y << 3);
+        e = -(y * 8);
     ex = -4;
     x = 0;
     while (y) {
-        e += (y << 3) - 4;
+        e += (y * 8) - 4;
         while (e >= 0) {
             x++;
-            e += (ex = -((x << 3) + 4));
+            e += (ex = -((x * 8) + 4));
         }
         y--;
-        slw = (x << 1) + 1;
+        slw = (x * 2) + 1;
         if ((e == ex) && (slw > 1))
             slw--;
         tpts->x = xorg - x;
@@ -1262,16 +1262,16 @@ miLineArcD(DrawablePtr pDraw,
     if (ybase + y - boty > ymax)
         boty = ymax - ybase - y;
     while (y > boty) {
-        k = (y << 1) + yk;
+        k = (y * 2) + yk;
         er += k;
         while (er > 0.0) {
             xr++;
-            er += xrk - (xr << 1);
+            er += xrk - (xr * 2);
         }
         el += k;
         while (el >= 0.0) {
             xl--;
-            el += (xl << 1) - xlk;
+            el += (xl * 2) - xlk;
         }
         y--;
         ybase++;
@@ -1288,22 +1288,22 @@ miLineArcD(DrawablePtr pDraw,
             *wids++ = xcr - xcl + 1;
         }
     }
-    er = xrk - (xr << 1) - er;
-    el = (xl << 1) - xlk - el;
+    er = xrk - (xr * 2) - er;
+    el = (xl * 2) - xlk - el;
     boty = floor(-y0 - radius + 1.0);
     if (ybase + y - boty > ymax)
         boty = ymax - ybase - y;
     while (y > boty) {
-        k = (y << 1) + yk;
+        k = (y * 2) + yk;
         er -= k;
         while ((er >= 0.0) && (xr >= 0)) {
             xr--;
-            er += xrk - (xr << 1);
+            er += xrk - (xr * 2);
         }
         el -= k;
         while ((el > 0.0) && (xl <= 0)) {
             xl++;
-            el += (xl << 1) - xlk;
+            el += (xl * 2) - xlk;
         }
         y--;
         ybase++;
