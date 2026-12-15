@@ -909,6 +909,7 @@ int _XSERVTransMakeAllCOTSServerListeners (const char *port, int *partial,
 
 	if ((status = _XSERVTransCreateListener (ciptr, port, flags)) < 0)
 	{
+	    _XSERVTransClose (ciptr);
             if (*partial != 0)
 		continue;
 

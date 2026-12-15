@@ -1,0 +1,12 @@
+# For LSAN_OPTIONS=suppressions=... : leaks that are not the server's, or
+# don't matter.
+
+# the unit tests set up devices and windows, and exit
+leak:run_test_in_child
+# exits as soon as the server has thrown it out
+leak:xcb_connect_to_display_with_auth_info
+
+# Mesa, for as long as the process runs
+leak:libEGL_mesa
+leak:libgallium
+leak:libGLX_mesa

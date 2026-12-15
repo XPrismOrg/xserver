@@ -1798,24 +1798,8 @@ _XkbCopyGeom(XkbDescPtr src, XkbDescPtr dst)
         }
 
         /* doodads */
-        if (dst->geom->num_doodads) {
-            for (i = src->geom->num_doodads,
-                 ddoodad = dst->geom->doodads +
-                 src->geom->num_doodads;
-                 i < dst->geom->num_doodads; i++, ddoodad++) {
-                if (ddoodad->any.type == XkbTextDoodad) {
-                    free(ddoodad->text.text);
-                    ddoodad->text.text = NULL;
-                    free(ddoodad->text.font);
-                    ddoodad->text.font = NULL;
-                }
-                else if (ddoodad->any.type == XkbLogoDoodad) {
-                    free(ddoodad->logo.logo_name);
-                    ddoodad->logo.logo_name = NULL;
-                }
-            }
-            dst->geom->num_doodads = 0;
-        }
+        XkbFreeGeomDoodads(dst->geom->doodads, dst->geom->num_doodads, FALSE);
+        dst->geom->num_doodads = 0;
 
         if (src->geom->num_doodads) {
             /* Reallocate and clear all items. */

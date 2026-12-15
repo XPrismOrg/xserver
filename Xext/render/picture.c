@@ -778,8 +778,11 @@ CreatePicture(Picture pid,
     /* security creation/labeling check */
     *error = XaceHookResourceAccess(client, pid, PictureType, pPicture,
                       X11_RESTYPE_PIXMAP, pDrawable, DixCreateAccess | DixSetAttrAccess);
-    if (*error != Success)
-        goto out;
+    if (*error != Success) {
+        /* nothing to undo yet: FreePicture() is for complete pictures */
+        dixFreeObjectWithPrivates(pPicture, PRIVATE_PICTURE);
+        return NULL;
+    }
 
     if (pDrawable->type == DRAWABLE_PIXMAP) {
         ++((PixmapPtr) pDrawable)->refcnt;
@@ -798,7 +801,6 @@ CreatePicture(Picture pid,
         *error = Success;
     if (*error == Success)
         *error = (*ps->CreatePicture) (pPicture);
- out:
     if (*error != Success) {
         FreePicture(pPicture, (XID) 0);
         pPicture = 0;

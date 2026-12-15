@@ -1191,6 +1191,7 @@ void ddxFatalError(const char *f, va_list args)
 void
 NewGPUDeviceRequest(struct OdevAttributes *attribs)
 {
+    config_odev_free_attributes(attribs);       /* ours now, and not needed */
 }
 
 void

@@ -538,6 +538,31 @@ hostx_destroy_shm_segment(xcb_shm_segment_info_t *shminfo, size_t size)
 #endif /* MITSHM */
 }
 
+static void
+hostx_free_image(EphyrScrPriv *scrpriv)
+{
+    if (HostX.have_shm) {
+        xcb_image_destroy(scrpriv->ximg);
+        hostx_destroy_shm_segment(&scrpriv->shminfo, scrpriv->shmsize);
+    }
+    else {
+        free(scrpriv->ximg->data);
+        scrpriv->ximg->data = NULL;
+
+        xcb_image_destroy(scrpriv->ximg);
+    }
+    scrpriv->ximg = NULL;
+}
+
+void
+hostx_screen_fini(KdScreenInfo *screen)
+{
+    EphyrScrPriv *scrpriv = screen->driver;
+
+    if (scrpriv->ximg)
+        hostx_free_image(scrpriv);
+}
+
 int
 hostx_init(void)
 {
@@ -912,16 +937,7 @@ hostx_screen_init(KdScreenInfo *screen,
          * i.ie called by server reset
          */
 
-        if (HostX.have_shm) {
-            xcb_image_destroy(scrpriv->ximg);
-            hostx_destroy_shm_segment(&scrpriv->shminfo, scrpriv->shmsize);
-        }
-        else {
-            free(scrpriv->ximg->data);
-            scrpriv->ximg->data = NULL;
-
-            xcb_image_destroy(scrpriv->ximg);
-        }
+        hostx_free_image(scrpriv);
     }
 
     if (!ephyr_glamor && HostX.have_shm) {

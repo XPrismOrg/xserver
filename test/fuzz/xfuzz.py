@@ -428,7 +428,7 @@ class Client:
 
 
 class Server:
-    def __init__(self, binary, workdir, namespace):
+    def __init__(self, binary, workdir, namespace, leaks=False):
         self.dir = Path(workdir)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.log = self.dir / f"server-{os.getpid()}.log"
@@ -443,7 +443,8 @@ class Server:
             args += ["-namespace", str(conf), "-capmode", "enforce"]
         rd, wr = os.pipe()
         env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
-        env["ASAN_OPTIONS"] = ("detect_leaks=0:allocator_may_return_null=1:"
+        self.leaks = leaks
+        env["ASAN_OPTIONS"] = (f"detect_leaks={int(leaks)}:abort_on_error=0:allocator_may_return_null=1:"
                                "max_allocation_size_mb=1024:hard_rss_limit_mb=6000:"
                                "handle_abort=2:handle_segv=2:handle_sigfpe=2:handle_sigbus=2")
         env["UBSAN_OPTIONS"] = "print_stacktrace=1"
@@ -485,10 +486,23 @@ class Server:
         if self.proc.poll() is None:
             self.proc.terminate()
             try:
-                self.proc.wait(10)
+                self.proc.wait(600 if self.leaks else 10)      # looking for leaks takes time
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
+
+
+def add_leaks(server, total):
+    """adds what LeakSanitizer says to total: {backtrace: [objects, bytes, servers]}"""
+    for m in re.finditer(r"^(?:Direct|Indirect) leak of (\d+) byte\(s\) in (\d+) object\(s\).*\n"
+                         r"((?: +#.*\n)+)", server.text(), re.M):
+        frames = re.findall(r"in (\S+) \S*?([^/ ]+\.[ch]:\d+)", m.group(3))
+        kind = m.group(0).split()[0]
+        key = kind + ": " + " < ".join(f"{f} {at}" for f, at in frames[:9])
+        t = total.setdefault(key, [0, 0, 0])
+        t[0] += int(m.group(2))
+        t[1] += int(m.group(1))
+        t[2] += 1
 
 
 def cookie(server, i):
@@ -772,6 +786,7 @@ def main():
     p.add_argument("--requests", type=int, default=400, help="per batch")
     p.add_argument("--namespace", action="store_true", help="confined clients, permissions on")
     p.add_argument("--stats", action="store_true")
+    p.add_argument("--leaks", action="store_true", help="list what grows with the requests")
     p.add_argument("--replay")
     p.add_argument("--minimize", action="store_true")
     a = p.parse_args()
@@ -791,9 +806,9 @@ def main():
     schema = Schema(a.proto)
     rng = random.Random(a.seed)
     end = time.monotonic() + a.seconds
-    stats, found, batches = {}, {}, 0
+    stats, found, batches, leaks = {}, {}, 0, {}
     while time.monotonic() < end:
-        server, ops = Server(a.server, out, a.namespace), []
+        server, ops = Server(a.server, out, a.namespace, a.leaks), []
         for _ in range(25):
             batch(server, schema, rng, ops, stats, a.requests)
             batches += 1
@@ -810,7 +825,15 @@ def main():
                 break
             if time.monotonic() > end:
                 break
+        else:
+            bad = None
         server.stop()
+        if a.leaks and not bad:
+            add_leaks(server, leaks)
+    # what a server allocates once and never frees is not interesting
+    for key, (objects, size, servers) in sorted(leaks.items(), key=lambda x: -x[1][0]):
+        if objects > 2 * servers:
+            print(f"LEAK {objects} objects, {size} bytes, {servers} servers: {key}")
     total = sum(v for k, v in stats.items() if k[0] != "errors")
     errors = sum(v for k, v in stats.items() if k[0] == "errors")
     print(f"[{a.seed}] {batches} batches, {total} requests, {errors} errors, "

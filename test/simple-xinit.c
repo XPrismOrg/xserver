@@ -182,6 +182,7 @@ start_client(char *const *client_args, int display)
         fprintf(stderr, "Failed to set DISPLAY\n");
         exit(1);
     }
+    free(display_string);
 
     client_pid = fork();
     if (client_pid == -1) {
