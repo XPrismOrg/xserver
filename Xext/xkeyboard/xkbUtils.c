@@ -931,12 +931,33 @@ XkbConvertCase(register KeySym sym, KeySym * lower, KeySym * upper)
     }
 }
 
+/* Copy a table with an entry for each key. The copy always has room for every
+   possible key code, and is zero after src's last one. */
+static Bool
+CopyPerKey(void **dst, const void *src, KeyCode max_key_code, size_t size)
+{
+    size_t used = (max_key_code + 1) * size;
+
+    if (!src) {
+        free(*dst);
+        *dst = NULL;
+        return TRUE;
+    }
+
+    void *copy = reallocarray(*dst, MAP_LENGTH, size);
+    if (!copy)
+        return FALSE;
+    memcpy(copy, src, used);
+    memset((char *) copy + used, 0, MAP_LENGTH * size - used);
+    *dst = copy;
+    return TRUE;
+}
+
 static Bool
 _XkbCopyClientMap(XkbDescPtr src, XkbDescPtr dst)
 {
     void *tmp = NULL;
     int i;
-    int gap;
     XkbKeyTypePtr stype = NULL, dtype = NULL;
 
     /* client map */
@@ -966,27 +987,10 @@ _XkbCopyClientMap(XkbDescPtr src, XkbDescPtr dst)
         }
         dst->map->num_syms = src->map->num_syms;
         dst->map->size_syms = src->map->size_syms;
-        gap = MAP_LENGTH - (src->max_key_code + 1);
 
-        if (src->map->key_sym_map) {
-            if (!dst->map->key_sym_map) {
-                tmp = reallocarray(dst->map->key_sym_map,
-                                   MAP_LENGTH, sizeof(XkbSymMapRec));
-                if (!tmp)
-                    return FALSE;
-                dst->map->key_sym_map = tmp;
-            }
-            if (gap > 0) {
-                memset((char *) &dst->map->key_sym_map[gap], 0,
-                       gap * sizeof(XkbSymMapRec));
-            }
-            memcpy(dst->map->key_sym_map, src->map->key_sym_map,
-                   (src->max_key_code + 1) * sizeof(XkbSymMapRec));
-        }
-        else {
-            free(dst->map->key_sym_map);
-            dst->map->key_sym_map = NULL;
-        }
+        if (!CopyPerKey((void **) &dst->map->key_sym_map, src->map->key_sym_map,
+                        src->max_key_code, sizeof(XkbSymMapRec)))
+            return FALSE;
 
         if (src->map->types && src->map->num_types) {
             if (src->map->num_types > dst->map->size_types ||
@@ -1148,22 +1152,9 @@ _XkbCopyClientMap(XkbDescPtr src, XkbDescPtr dst)
             dst->map->size_types = 0;
         }
 
-        if (src->map->modmap) {
-            if (!dst->map->modmap) {
-                tmp = realloc(dst->map->modmap, MAP_LENGTH);
-                if (!tmp)
-                    return FALSE;
-                dst->map->modmap = tmp;
-            }
-            if (gap > 0) {
-                memset(dst->map->modmap + gap, 0, gap);
-            }
-            memcpy(dst->map->modmap, src->map->modmap, src->max_key_code + 1);
-        }
-        else {
-            free(dst->map->modmap);
-            dst->map->modmap = NULL;
-        }
+        if (!CopyPerKey((void **) &dst->map->modmap, src->map->modmap,
+                        src->max_key_code, sizeof(unsigned char)))
+            return FALSE;
     }
     else {
         if (dst->map)
@@ -1177,7 +1168,6 @@ static Bool
 _XkbCopyServerMap(XkbDescPtr src, XkbDescPtr dst)
 {
     void *tmp = NULL;
-    int gap;
 
     /* server map */
     if (src->server) {
@@ -1188,23 +1178,9 @@ _XkbCopyServerMap(XkbDescPtr src, XkbDescPtr dst)
             dst->server = tmp;
         }
 
-        gap = MAP_LENGTH - (src->max_key_code + 1);
-        if (src->server->explicit) {
-            if (!dst->server->explicit) {
-                tmp = realloc(dst->server->explicit, MAP_LENGTH);
-                if (!tmp)
-                    return FALSE;
-                dst->server->explicit = tmp;
-            }
-            if (gap > 0)
-                memset(dst->server->explicit + gap, 0, gap);
-            memcpy(dst->server->explicit, src->server->explicit,
-                   src->max_key_code + 1);
-        }
-        else {
-            free(dst->server->explicit);
-            dst->server->explicit = NULL;
-        }
+        if (!CopyPerKey((void **) &dst->server->explicit, src->server->explicit,
+                        src->max_key_code, sizeof(unsigned char)))
+            return FALSE;
 
         if (src->server->acts) {
             if (src->server->size_acts != dst->server->size_acts) {
@@ -1224,61 +1200,19 @@ _XkbCopyServerMap(XkbDescPtr src, XkbDescPtr dst)
         dst->server->size_acts = src->server->size_acts;
         dst->server->num_acts = src->server->num_acts;
 
-        if (src->server->key_acts) {
-            if (!dst->server->key_acts) {
-                tmp = reallocarray(dst->server->key_acts,
-                                   MAP_LENGTH, sizeof(unsigned short));
-                if (!tmp)
-                    return FALSE;
-                dst->server->key_acts = tmp;
-            }
-            if (gap > 0)
-                memset((char *) &dst->server->key_acts[gap], 0, gap * sizeof(unsigned short));
-            memcpy(dst->server->key_acts, src->server->key_acts,
-                   (src->max_key_code + 1) * sizeof(unsigned short));
-        }
-        else {
-            free(dst->server->key_acts);
-            dst->server->key_acts = NULL;
-        }
+        if (!CopyPerKey((void **) &dst->server->key_acts, src->server->key_acts,
+                        src->max_key_code, sizeof(unsigned short)))
+            return FALSE;
 
-        if (src->server->behaviors) {
-            if (!dst->server->behaviors) {
-                tmp = reallocarray(dst->server->behaviors,
-                                   MAP_LENGTH, sizeof(XkbBehavior));
-                if (!tmp)
-                    return FALSE;
-                dst->server->behaviors = tmp;
-            }
-            if (gap > 0)
-                memset((char *) &dst->server->behaviors[gap], 0, gap * sizeof(XkbBehavior));
-            memcpy(dst->server->behaviors, src->server->behaviors,
-                   (src->max_key_code + 1) * sizeof(XkbBehavior));
-        }
-        else {
-            free(dst->server->behaviors);
-            dst->server->behaviors = NULL;
-        }
+        if (!CopyPerKey((void **) &dst->server->behaviors, src->server->behaviors,
+                        src->max_key_code, sizeof(XkbBehavior)))
+            return FALSE;
 
         memcpy(dst->server->vmods, src->server->vmods, XkbNumVirtualMods);
 
-        if (src->server->vmodmap) {
-            if (!dst->server->vmodmap) {
-                tmp = reallocarray(dst->server->vmodmap,
-                                   MAP_LENGTH, sizeof(unsigned short));
-                if (!tmp)
-                    return FALSE;
-                dst->server->vmodmap = tmp;
-            }
-            if (gap > 0)
-                memset((char *) &dst->server->vmodmap[gap], 0, gap * sizeof(unsigned short));
-            memcpy(dst->server->vmodmap, src->server->vmodmap,
-                   (src->max_key_code + 1) * sizeof(unsigned short));
-        }
-        else {
-            free(dst->server->vmodmap);
-            dst->server->vmodmap = NULL;
-        }
+        if (!CopyPerKey((void **) &dst->server->vmodmap, src->server->vmodmap,
+                        src->max_key_code, sizeof(unsigned short)))
+            return FALSE;
     }
     else {
         if (dst->server)
@@ -1292,7 +1226,6 @@ static Bool
 _XkbCopyNames(XkbDescPtr src, XkbDescPtr dst)
 {
     void *tmp = NULL;
-    int gap;
 
     /* names */
     if (src->names) {
@@ -1302,24 +1235,9 @@ _XkbCopyNames(XkbDescPtr src, XkbDescPtr dst)
                 return FALSE;
         }
 
-        gap = MAP_LENGTH - (src->max_key_code + 1);
-        if (src->names->keys) {
-            if (!dst->names->keys) {
-                tmp = reallocarray(dst->names->keys, MAP_LENGTH,
-                                   sizeof(XkbKeyNameRec));
-                if (!tmp)
-                    return FALSE;
-                dst->names->keys = tmp;
-            }
-            if (gap > 0)
-                memset((char *) &dst->names->keys[gap], 0, gap * sizeof(XkbKeyNameRec));
-            memcpy(dst->names->keys, src->names->keys,
-                   (src->max_key_code + 1) * sizeof(XkbKeyNameRec));
-        }
-        else {
-            free(dst->names->keys);
-            dst->names->keys = NULL;
-        }
+        if (!CopyPerKey((void **) &dst->names->keys, src->names->keys,
+                        src->max_key_code, sizeof(XkbKeyNameRec)))
+            return FALSE;
 
         if (src->names->num_key_aliases) {
             if (src->names->num_key_aliases != dst->names->num_key_aliases) {
