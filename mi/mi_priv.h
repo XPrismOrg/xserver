@@ -102,4 +102,22 @@ typedef union _MiValidate {
     } after;
 } MiValidateRec;
 
+/*
+ * @brief make a box from coordinates that may not fit into one
+ *
+ * Positions and sizes from requests add up to more than a short holds; just
+ * assigning them would turn the box inside out.
+ *
+ * @return FALSE if the box is empty
+ */
+static inline Bool
+miClampBox(BoxPtr box, int x1, int y1, int x2, int y2)
+{
+    box->x1 = max(MINSHORT, min(MAXSHORT, x1));
+    box->y1 = max(MINSHORT, min(MAXSHORT, y1));
+    box->x2 = max(MINSHORT, min(MAXSHORT, x2));
+    box->y2 = max(MINSHORT, min(MAXSHORT, y2));
+    return box->x1 < box->x2 && box->y1 < box->y2;
+}
+
 #endif /* _XSERVER_MI_PRIV_H */

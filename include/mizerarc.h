@@ -72,7 +72,7 @@ typedef struct {
 	} \
 	else \
 	{ \
-	    dx = (k1 << 1) - k3; \
+	    dx = k1 * 2 - k3; \
 	    k1 = dx - k1; \
 	    k3 = -k3; \
 	    b = b + a - (k1 >> 1); \

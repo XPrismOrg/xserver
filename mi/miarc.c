@@ -475,7 +475,7 @@ miComputeEllipseSpans(int lw, xArc * parc, miArcSpanData * spdata)
     spdata->count1 = 0;
     spdata->count2 = 0;
     spdata->hole = (spdata->top &&
-                    (int) parc->height * lw <= (int) (parc->width * parc->width)
+                    (int64_t) parc->height * lw <= (int64_t) parc->width * parc->width
                     && lw < (int) parc->height);
     for (; K > 0.0; K -= 1.0) {
         N = (K * K + Nk) / 6.0;

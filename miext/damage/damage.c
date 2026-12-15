@@ -573,6 +573,15 @@ damageGlyphs(CARD8 op,
     wrap(pScrPriv, ps, Glyphs, damageGlyphs);
 }
 
+/* where a trap's edge is in the drawable's box; @ceil: the next full pixel */
+static short
+trapPosition(int offset, pixman_fixed_t at, bool ceil)
+{
+    const int64_t pos = offset + (((int64_t) at + (ceil ? 0xffff : 0)) >> 16);
+
+    return pos < MINSHORT ? MINSHORT : pos > MAXSHORT ? MAXSHORT : (short) pos;
+}
+
 static void
 damageAddTraps(PicturePtr pPicture,
                INT16 x_off, INT16 y_off, int ntrap, xTrap * traps)
@@ -597,10 +606,10 @@ damageAddTraps(PicturePtr pPicture,
         for (i = 0; i < ntrap; i++) {
             pixman_fixed_t l = MIN(t->top.l, t->bot.l);
             pixman_fixed_t r = MAX(t->top.r, t->bot.r);
-            int x1 = x + pixman_fixed_to_int(l);
-            int x2 = x + pixman_fixed_to_int(pixman_fixed_ceil(r));
-            int y1 = y + pixman_fixed_to_int(t->top.y);
-            int y2 = y + pixman_fixed_to_int(pixman_fixed_ceil(t->bot.y));
+            const short x1 = trapPosition(x, l, false);
+            const short x2 = trapPosition(x, r, true);
+            const short y1 = trapPosition(y, t->top.y, false);
+            const short y2 = trapPosition(y, t->bot.y, true);
 
             if (x1 < box.x1)
                 box.x1 = x1;

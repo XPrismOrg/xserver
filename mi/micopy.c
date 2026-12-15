@@ -24,6 +24,7 @@
 
 #include <stdbool.h>
 
+#include "mi/mi_priv.h"
 #include "mi.h"
 #include "scrnintstr.h"
 #include "gcstruct.h"
@@ -264,18 +265,12 @@ miDoCopy(DrawablePtr pSrcDrawable,
     }
 
     /* Check to see if the region is empty */
-    if (box_x1 >= box_x2 || box_y1 >= box_y2) {
-        RegionNull(&rgnDst);
-    }
-    else {
-        BoxRec box;
+    BoxRec box;
 
-        box.x1 = box_x1;
-        box.y1 = box_y1;
-        box.x2 = box_x2;
-        box.y2 = box_y2;
+    if (miClampBox(&box, box_x1, box_y1, box_x2, box_y2))
         RegionInit(&rgnDst, &box, 1);
-    }
+    else
+        RegionNull(&rgnDst);
 
     /* Clip against complex source if needed */
     if (!fastSrc) {

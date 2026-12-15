@@ -189,13 +189,15 @@ fbGlyphs(CARD8 op,
 
 	pixman_glyph_get_extents(glyphCache, n_glyphs, pglyphs, &extents);
 
-	pixman_composite_glyphs(op, srcImage, dstImage, format,
-				xSrc + srcXoff + extents.x1 - xDst, ySrc + srcYoff + extents.y1 - yDst,
-				extents.x1, extents.y1,
-				extents.x1 + dstXoff, extents.y1 + dstYoff,
-				extents.x2 - extents.x1,
-				extents.y2 - extents.y1,
-				glyphCache, n_glyphs, pglyphs);
+	/* inside out if there are only empty glyphs: nothing to draw then */
+	if (extents.x1 < extents.x2 && extents.y1 < extents.y2)
+	    pixman_composite_glyphs(op, srcImage, dstImage, format,
+				    xSrc + srcXoff + extents.x1 - xDst, ySrc + srcYoff + extents.y1 - yDst,
+				    extents.x1, extents.y1,
+				    extents.x1 + dstXoff, extents.y1 + dstYoff,
+				    extents.x2 - extents.x1,
+				    extents.y2 - extents.y1,
+				    glyphCache, n_glyphs, pglyphs);
     }
     else {
 	pixman_composite_glyphs_no_mask(op, srcImage, dstImage,
