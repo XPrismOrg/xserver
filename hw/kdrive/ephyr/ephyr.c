@@ -1242,7 +1242,7 @@ ephyrProcessConfigureNotify(xcb_generic_event_t *xev)
     xcb_configure_notify_event_t *configure =
         (xcb_configure_notify_event_t *)xev;
     KdScreenInfo *screen = screen_from_window(configure->window);
-    EphyrScrPriv *scrpriv = screen->driver;
+    EphyrScrPriv *scrpriv = screen ? screen->driver : NULL;
 
     if (!scrpriv ||
         (scrpriv->win_pre_existing == None && !EphyrWantResize)) {

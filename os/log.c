@@ -209,70 +209,49 @@ static void initSyslog(void) {
 }
 
 static void
-LogFailedWriteStdout(const void * buf, size_t len)
+LogFailedWriteStdout(const char *buf, size_t len)
 {
-        if (write(STDOUT_FILENO, buf, len)==-1)
-        {
-	    /* We can't write to the logfile, stderr, and stdout; something
-	     * bad is probably happening, but we can't really do anything */
-            return;
-        }
+    if (write(STDOUT_FILENO, buf, len) == -1) {
+        /* We can't write to the logfile, stderr, and stdout; something
+         * bad is probably happening, but we can't really do anything */
+        return;
+    }
 }
+
+/* Write to stderr; if that fails, say why on stdout and write there. */
 static void
-LogFailedWrite(const void * buf, size_t len)
+LogFailedWrite(const char *buf, size_t len)
 {
-    if (write(STDERR_FILENO, buf, len)==-1)
-    {
-	/* We can't even write to stderr, let's try stdout as a last resort. */
-        {
-            char error[]="Can't write to stderr: ";
-            LogFailedWriteStdout(error,sizeof(error));
-        }
-#ifndef __MINGW32__
-        char dsc[256]={0};
-        (void) !strerror_r(errno,dsc,sizeof(dsc));
-#else
-        char * dsc;
-        dsc=strerror(errno);
-#endif
-        LogFailedWriteStdout(dsc,strlen(dsc));
-        LogFailedWriteStdout("\n",1);
-        {
-	    char error[]="Intended to write the following to stderr:\n";
-            LogFailedWriteStdout(error,sizeof(error));
-        }
-        LogFailedWriteStdout(buf,len);
+    if (write(STDERR_FILENO, buf, len) == -1) {
+        static const char intro[] = "Can't write to stderr: ";
+        static const char intended[] =
+            "\nIntended to write the following to stderr:\n";
+        /* read errno before the writes below change it */
+        const char *reason = strerror(errno);
+
+        LogFailedWriteStdout(intro, sizeof(intro) - 1);
+        LogFailedWriteStdout(reason, strlen(reason));
+        LogFailedWriteStdout(intended, sizeof(intended) - 1);
+        LogFailedWriteStdout(buf, len);
     }
 }
 
 static void
-LogWrite(int fd, const void * buf, size_t len)
+LogWrite(int fd, const char *buf, size_t len)
 {
-    if (write(fd, buf, len)==-1)
-    {
-	/* If the write() call fails, we can not log this event to the log file,
-	 * but we still have the stderr.
-         */
-        {
-            char error[]="Can't write to log file: ";
-            LogFailedWrite(error,sizeof(error));
-        }
-#ifndef __MINGW32__
-        char dsc[256]={0};
-        (void) !strerror_r(errno,dsc,sizeof(dsc));
-#else
-        char * dsc;
-        dsc=strerror(errno);
-#endif
-        LogFailedWrite(dsc,strlen(dsc));
-        LogFailedWrite("\n",1);
-        {
-            char error[]="Intended to write the following to log file:\n";
-            LogFailedWrite(error,sizeof(error));
-        }
-        LogFailedWrite(buf,len);
-    }
+    if (write(fd, buf, len) == -1) {
+        /* If the write() call fails, we can not log this event to the log
+         * file, but we still have the stderr. */
+        static const char intro[] = "Can't write to log file: ";
+        static const char intended[] =
+            "\nIntended to write the following to log file:\n";
+        const char *reason = strerror(errno);
 
+        LogFailedWrite(intro, sizeof(intro) - 1);
+        LogFailedWrite(reason, strlen(reason));
+        LogFailedWrite(intended, sizeof(intended) - 1);
+        LogFailedWrite(buf, len);
+    }
 }
 
 /*

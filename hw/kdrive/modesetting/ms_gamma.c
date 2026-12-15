@@ -70,7 +70,7 @@ msGetColors(ScreenPtr pScreen, int n, xColorItem * pdefs)
         if (pdefs[i].pixel > max)
             max = pdefs[i].pixel;
         if (max >= sizeof(r) / sizeof(*r)) {
-            max = sizeof(r) / sizeof(*r);
+            max = sizeof(r) / sizeof(*r) - 1;
             break;
         }
     }
@@ -99,8 +99,8 @@ msPutColors(ScreenPtr pScreen, int n, xColorItem * pdefs)
 
     for (int i = 0; i < n; i++) {
         int p = pdefs[i].pixel;
-        if (p > sizeof(r) / sizeof(*r)) {
-            p = sizeof(r) / sizeof(*r);
+        if (p >= sizeof(r) / sizeof(*r)) {
+            p = sizeof(r) / sizeof(*r) - 1;
         }
         if (p < 0) {
             p = 0;
