@@ -418,7 +418,7 @@ impl CompositorHandler for State {
         let (picture, callbacks) = composite(&root, &mut read, true, self.scale, fit);
         match picture {
             Picture::Pixels((w, h, pixels, alpha)) => self.show_image(&id, w, h, pixels, alpha),
-            Picture::Dmabuf(buffer, size) => self.show_dmabuf(&id, &root, buffer, size),
+            Picture::Dmabuf(buffer, size, new) => self.show_dmabuf(&id, &root, buffer, size, new),
             Picture::None => self.hide(&id),
         }
         self.frame_done(callbacks);
@@ -430,8 +430,9 @@ enum Picture {
     None,
     Pixels(Image),
     /// the root's dma-buf, alone (no subsurfaces): shown as it is, in a
-    /// window of this size
-    Dmabuf(WlBuffer, (u32, u32)),
+    /// window of this size; true: just attached, else the window has it
+    /// already and the client may have it back
+    Dmabuf(WlBuffer, (u32, u32), bool),
 }
 
 /// a root surface's dma-buf buffer while it is shown as a pixmap
@@ -502,17 +503,19 @@ type Image = (u32, u32, Vec<u8>, bool);
 /// nearest at their places, over the root's size. None if the root has
 /// no buffer. Also the frame callbacks of the whole tree.
 ///
-/// read gives a buffer's pixels (and releases it). With keep_dmabuf, a
-/// root alone with a dma-buf gives that buffer instead, unread.
+/// read gives a buffer's pixels (and, if true, releases it). With
+/// keep_dmabuf, a root alone with a dma-buf gives that buffer instead,
+/// unread.
 fn composite(
     root: &WlSurface,
-    read: &mut dyn FnMut(&WlBuffer) -> Option<Image>,
+    read: &mut dyn FnMut(&WlBuffer, bool) -> Option<Image>,
     keep_dmabuf: bool,
     scale: f64,
     fit: Option<(u32, u32)>,
 ) -> (Picture, Vec<WlCallback>) {
     let mut layers: Vec<((i32, i32), WlSurface)> = Vec::new();
     let mut callbacks = Vec::new();
+    let mut new = false;
     with_surface_tree_upward(
         root,
         (0, 0),
@@ -537,10 +540,11 @@ fn composite(
                 {
                     *cache.0.borrow_mut() = None;
                     *kept.0.borrow_mut() = Some(b);
+                    new = true;
                 }
                 Some(BufferAssignment::NewBuffer(b)) => {
                     *kept.0.borrow_mut() = None;
-                    *cache.0.borrow_mut() = read(&b);
+                    *cache.0.borrow_mut() = read(&b, true);
                 }
                 Some(BufferAssignment::Removed) => {
                     *kept.0.borrow_mut() = None;
@@ -566,18 +570,12 @@ fn composite(
         if let Some(view) = view.filter(|v| v.is_exact(pixels, scale)) {
             if layers.len() == 1 && keep_dmabuf {
                 let size = window_size(&view, scale, fit);
-                return (Picture::Dmabuf(b, size), callbacks);
+                return (Picture::Dmabuf(b, size, new), callbacks);
             }
         }
-        let image = read(&b);
-        with_states(root, |states| {
-            if let Some(k) = states.data_map.get::<SurfaceDmabuf>() {
-                *k.0.borrow_mut() = None;
-            }
-            if let Some(c) = states.data_map.get::<SurfacePixels>() {
-                *c.0.borrow_mut() = image;
-            }
-        });
+        // (one shown before is released by show_dmabuf)
+        let image = read(&b, new);
+        keep_pixels(root, image);
     }
     // what each surface shows; its size is kept for the input
     let view_of = |surface: &WlSurface| {
@@ -624,6 +622,18 @@ fn composite(
         });
     }
     (Picture::Pixels((w, h, out, alpha)), callbacks)
+}
+
+/// from now on root shows these pixels, not its dma-buf
+fn keep_pixels(root: &WlSurface, image: Option<Image>) {
+    with_states(root, |states| {
+        if let Some(k) = states.data_map.get::<SurfaceDmabuf>() {
+            *k.0.borrow_mut() = None;
+        }
+        if let Some(c) = states.data_map.get::<SurfacePixels>() {
+            *c.0.borrow_mut() = image;
+        }
+    });
 }
 
 /// more pixels than this only for buffers that have them
@@ -1139,12 +1149,15 @@ impl State {
     /// The reader of surface's buffers for composite: shm buffers are
     /// copied, dma-bufs read back through a GPU connection (the client's,
     /// or WX11's if the client's has no DRI3, as in a sandbox).
-    fn buffer_reader(&mut self, surface: &WlSurface) -> impl FnMut(&WlBuffer) -> Option<Image> {
+    fn buffer_reader(
+        &mut self,
+        surface: &WlSurface,
+    ) -> impl FnMut(&WlBuffer, bool) -> Option<Image> {
         let conn = self
             .conn_for(surface)
             .filter(|c| c.has_gpu())
             .unwrap_or_else(|| self.x.clone());
-        move |buffer| {
+        move |buffer, release| {
             let Ok(dmabuf) = get_dmabuf(buffer) else {
                 return read_pixels(buffer);
             };
@@ -1155,7 +1168,9 @@ impl State {
                 conn.free_pixmap(pixmap);
                 Some((w, h, pixels?, depth == 32))
             });
-            buffer.release();
+            if release {
+                buffer.release();
+            }
             image
         }
     }
@@ -1165,7 +1180,17 @@ impl State {
     /// buffer goes back to the client when the X server is done with it
     /// (PresentIdle). An xrgb8888 buffer in a depth 32 window is read
     /// back instead (Present needs the window's depth).
-    fn show_dmabuf(&mut self, id: &Id, root: &WlSurface, buffer: WlBuffer, size: (u32, u32)) {
+    ///
+    /// Not new: a commit without a buffer. The window shows this one, and
+    /// the client may be drawing into it again, so it is left alone.
+    fn show_dmabuf(
+        &mut self,
+        id: &Id,
+        root: &WlSurface,
+        buffer: WlBuffer,
+        size: (u32, u32),
+        new: bool,
+    ) {
         let Ok(dmabuf) = get_dmabuf(&buffer).cloned() else {
             return;
         };
@@ -1174,10 +1199,19 @@ impl State {
             buffer.release();
             return;
         };
+        let before = self.toplevels[id].size;
         let Some((conn, window)) = self.toplevel_window(id, w, h, depth == 32) else {
-            buffer.release();
+            if new {
+                buffer.release();
+            }
             return;
         };
+        if !new && (self.toplevels[id].pixmap.is_some() || !buffer.is_alive()) {
+            if before != size {
+                self.repaint(window);
+            }
+            return;
+        }
         let depth = if conn.is_deep(window) { 32 } else { 24 };
         let fits = depth == 24 || dmabuf.format().code == Fourcc::Argb8888;
         let key = (buffer.id(), Rc::as_ptr(&conn) as usize);
@@ -1195,14 +1229,15 @@ impl State {
         let Some(pixmap) = pixmap else {
             // read back and copy, as for shm
             let mut read = self.buffer_reader(root);
-            if let Some((bw, bh, all, _)) = read(&buffer) {
+            if let Some((bw, bh, all, alpha)) = read(&buffer, new) {
                 // (the window can be a little smaller)
                 let mut pixels = vec![0; (w * h * 4) as usize];
-                blend(&mut pixels, w, h, &all, bw, bh, 0, 0, false);
+                blend(&mut pixels, w, h, &all, bw, bh, 0, 0, alpha);
                 conn.put_image(window, w, h, &pixels);
                 let top = self.toplevels.get_mut(id).unwrap();
                 top.pixels = pixels;
                 top.pixmap = None;
+                keep_pixels(root, Some((bw, bh, all, alpha)));
             }
             return;
         };
@@ -1482,7 +1517,7 @@ impl State {
                         .map_or((0, 0), |h| (h.x, h.y))
                 });
                 let mut read = self.buffer_reader(&surface);
-                let (picture, callbacks) = composite(&surface, &mut read, true, self.scale, None);
+                let (picture, callbacks) = composite(&surface, &mut read, false, self.scale, None);
                 if let Picture::Pixels((w, h, mut pixels, alpha)) = picture {
                     // cursors are small; a huge one is not shown
                     if w <= 512 && h <= 512 {
@@ -2879,7 +2914,6 @@ impl XdgShellHandler for State {
     }
 
     fn title_changed(&mut self, surface: ToplevelSurface) {
-        let id = surface.wl_surface().id();
         let title = with_states(surface.wl_surface(), |states| {
             let d = states
                 .data_map
@@ -2889,8 +2923,10 @@ impl XdgShellHandler for State {
                 .unwrap();
             d.title.clone().unwrap_or_default()
         });
-        if let Some(win) = self.toplevels.get(&id).and_then(|t| t.window) {
-            self.x.set_title(win, &title);
+        // (on the connection that makes the window: another one's request
+        // could come before that)
+        if let Some((conn, win)) = self.x_window(&surface) {
+            conn.set_title(win, &title);
         }
     }
 
