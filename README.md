@@ -23,12 +23,21 @@ keystrokes and send input to other applications. XPrism keeps those
 abilities available, but the server decides which clients hold them, based
 on a policy set by the user or the sandbox that launched the application.
 
+**Secure:** by default the server keeps sandboxed applications away from the
+screen, input and windows of others, and asks or refuses when one wants
+more. Every one of these checks has a test, and CI runs the server under
+memory-error and leak checkers and sends it random requests.
+
+**ISO C11:** the server is written in standard C and built with
+`-std=c11`, not the GNU dialect. A few compiler extensions are left, such
+as attributes and inline assembly.
+
 XPrism runs as a regular X server with everything XLibre provides, and
 adds the features below. [CHANGES-FROM-XORG.md](CHANGES-FROM-XORG.md)
 lists every difference from the X.Org Server, including what was
 removed.
 
-The current version is **26.12.03**. Versions are `YY.MM.NN`, the NNth
+The current version is **26.12.04**. Versions are `YY.MM.NN`, the NNth
 release of that month, with `.PP` added for patch releases (`26.11.01.01`).
 
 ## Screenshots
@@ -223,12 +232,13 @@ __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia glxinfo -B
 
 ## Status
 
-The current version is **26.12.03**.
+The current version is **26.12.04**.
 
 Every push is built and tested in CI. On Linux this is the full test
 suite: XPrism's own tests,
 piglit, the X Test Suite, and display tests on a virtual KMS device. The whole suite, but for piglit and the X Test
-Suite, also runs under AddressSanitizer and UndefinedBehaviorSanitizer. The
+Suite, also runs under AddressSanitizer, LeakSanitizer and UndefinedBehaviorSanitizer,
+followed by a few minutes of [protocol fuzzing](test/fuzz/README.md). The
 BSD jobs run the protocol tests on Xvfb. Every security check has a test, which
 is shown to fail when the check is removed.
 

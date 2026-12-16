@@ -1,3 +1,22 @@
+### xprism-xserver 26.12.04
+
+security: a client could crash the server with a cursor without a mask, or hang it with a SYNC alarm far away from its counter's value
+security: RENDER SetPictureFilter overflowed the heap with big or byte-swapped requests; XKB SetMap and CopyArea read out of bounds
+security: Xnamespace: a confined client could destroy its virtual root window, which the server went on using
+security: XGetDeviceFocus told confined clients the focus window of others
+security: permission agent: PermissionRequest events sent by clients are ignored, and control characters in application names are replaced
+permissions: a request that needs two capabilities no longer asks for them in turn for ever; held requests of byte-swapped clients are refused instead of failing with BadWindow
+Xnamespace: confined clients can read the properties of their own virtual root
+Xi: no crash when a client's ClientPointer is switched off, or in Bell, XIQueryPointer, XIWarpPointer and SendEvent with unusual devices
+Xi: removing a switched-off master device with a device attached no longer leads to a use after free
+XKB: event selections of disconnected clients are dropped; copying a keymap with few key codes overflowed the heap
+GLX, DRI2, Present, Composite, RENDER, screen saver: null pointers and misaligned values from unusual requests
+touch: touches end when their touchscreen is moved to another master; the contact effect no longer stays on the screen
+seat: with libseat, the server notices when seatd goes away instead of spinning
+memory leaks: detached and grabbed input devices, XKB geometry, RENDER cursors of confined clients, sockets that could not be bound
+build: ISO C11 (-std=c11) instead of GNU C11
+tests: a protocol fuzzer (test/fuzz); CI also looks for memory leaks, fuzzes the server and runs the touchscreen tests
+
 ### xprism-xserver 26.12.03
 
 security: GLX: a client repeating an extension in glXClientInfo overflowed the server's heap (indirect GLX, +iglx)

@@ -310,6 +310,18 @@ X.Org Server:
 | SYNC | 64-bit values were composed with undefined signed shifts | dc36788c1 |
 | xfree86 | The EDID range quirk used a descriptor after its stack copy was gone | 8e0e02d7c |
 | xfree86 | The SBus PROM path could overflow its 4 KiB buffer | 8f19b8fb1 |
+| dix | A cursor without a mask crashed the server | 80cd6a258 |
+| SYNC | An alarm far away from its counter's value hung the server | 80cd6a258 |
+| RENDER | `SetPictureFilter` used the raw length of big or byte-swapped requests: heap overflow | 80cd6a258 |
+| fb, mi | `CopyArea` with sizes near 65535 read outside the pixmap | f71fefebc |
+| XKB | `SetMap` read past the request; event selections of clients that had left were used | a76e589a1 |
+| XKB | Copying a keymap whose last key code is below 127 overflowed the heap | 664b5257f |
+| XKB | Geometry texts and logos leaked with each keymap copy | d4a433838 |
+| Xi | A switched-off device as `ClientPointer` crashed the server | a76e589a1 |
+| Xi | Removing a switched-off master with a device attached left a pointer to freed memory | ccc7c9eb8 |
+| Xi | Detaching or grabbing a slave device leaked its sprite | ccc7c9eb8 |
+| Xi | Touches did not end when their device was moved to another master | c5c1ca004 |
+| xfree86 | With libseat, the server kept spinning when seatd went away | 288f35d18 |
 
 ### Platforms, testing and releases
 
@@ -318,7 +330,8 @@ X.Org Server:
 - **CI:** every push builds and tests on Linux (the full suite,
   including piglit, the X Test Suite and a
   virtual KMS device; the whole suite but piglit and the X Test Suite
-  also under AddressSanitizer and UndefinedBehaviorSanitizer). FreeBSD, NetBSD and
+  also under AddressSanitizer, LeakSanitizer and UndefinedBehaviorSanitizer,
+  with a short run of the protocol fuzzer, `test/fuzz`). FreeBSD, NetBSD and
   DragonFly BSD build Xorg and Xvfb and run native unit tests. All four
   BSD jobs, including OpenBSD, run the Python protocol tests on Xvfb.
 - **Tests:** every security check has a test that is shown to fail when
