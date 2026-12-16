@@ -138,6 +138,18 @@ jobs:
             - name: fuzzer reports
               if: failure()
               run: cat /tmp/xfuzz/find-*.txt 2>/dev/null || true
+            - name: fuzz WX11
+              run: |
+                sudo apt-get install -y libwayland-dev wayland-protocols
+                cargo build --locked --manifest-path wx11/Cargo.toml
+                export ASAN_OPTIONS=detect_leaks=0
+                fuzz() { python3 test/fuzz/wlfuzz.py --xvfb "$MESON_BUILDDIR/hw/vfb/Xvfb" --wx11 wx11/target/debug/wx11 --wayland /usr/share/wayland/wayland.xml --protocols /usr/share/wayland-protocols --out /tmp/wlfuzz --seconds 180 "$@"; }
+                fuzz --seed 1 & a=$!
+                fuzz --seed 2 & b=$!
+                wait $a && wait $b
+            - name: WX11 fuzzer reports
+              if: failure()
+              run: cat /tmp/wlfuzz/wl-find-*.txt 2>/dev/null || true
             # the servers' own output goes to temporary files
             - name: sanitizer reports
               if: failure()

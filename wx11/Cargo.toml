@@ -18,5 +18,11 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 # wx11-test-client: DRM dumb buffers as dma-bufs
 libc = "0.2"
 
+# as in a release build, so that the tests and the fuzzer (test/fuzz/wlfuzz.py)
+# find what matters there; our own code keeps the checks
+[profile.dev.package.smithay]
+debug-assertions = false
+overflow-checks = false
+
 [profile.release]
 lto = "thin"

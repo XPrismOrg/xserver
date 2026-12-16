@@ -17,6 +17,7 @@
 // XPrism namespace socket made with xns-listen. WX11's own connection
 // bridges the clipboard.
 
+mod guard;
 mod touch;
 mod x;
 
@@ -29,12 +30,10 @@ use std::time::{Duration, Instant};
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::allocator::{Buffer as _, Format, Fourcc, Modifier};
 use smithay::backend::input::{Axis, AxisSource, ButtonState, KeyState};
-use smithay::delegate_compositor;
 use smithay::delegate_data_device;
 use smithay::delegate_dmabuf;
 use smithay::delegate_output;
 use smithay::delegate_primary_selection;
-use smithay::delegate_shm;
 use smithay::delegate_xdg_shell;
 use smithay::input::keyboard::{FilterResult, KeyboardHandle, XkbConfig};
 use smithay::input::pointer::{
@@ -771,7 +770,10 @@ impl State {
             return;
         };
         let (px, py) = conn.root_position(parent);
-        let (x, y) = (px + geometry.loc.x, py + geometry.loc.y);
+        // the client chooses the offset; X positions are 16-bit
+        let on_x = |v: i32| v.clamp(i16::MIN.into(), i16::MAX.into());
+        let x = on_x(px.saturating_add(geometry.loc.x));
+        let y = on_x(py.saturating_add(geometry.loc.y));
         let popup = self.popups.get_mut(id).unwrap();
         let window = match popup.window {
             Some(win) => {
@@ -842,12 +844,14 @@ impl State {
     /// the toplevel a popup (chain) belongs to
     fn root_toplevel(&self, surface: &WlSurface) -> Option<WlSurface> {
         let mut s = surface.clone();
-        loop {
+        // a client can make popups each other's parents: give up then
+        for _ in 0..=self.popups.len() {
             if self.toplevels.contains_key(&s.id()) {
                 return Some(s);
             }
             s = self.popups.get(&s.id())?.surface.get_parent_surface()?;
         }
+        None
     }
 
     /// a click outside the grabbing popups dismisses them (xdg_popup.grab);
@@ -2859,8 +2863,7 @@ impl XdgShellHandler for State {
     }
 }
 
-delegate_compositor!(State);
-delegate_shm!(State);
+// wl_compositor and wl_shm: see guard.rs
 delegate_dmabuf!(State);
 delegate_xdg_shell!(State);
 delegate_output!(State);
