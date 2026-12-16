@@ -1827,3 +1827,111 @@ def test_client_cursor_is_shown(xserver, client):
         time.sleep(0.05)
     assert size == (8, 8, 2, 3)
     assert struct.unpack_from("<I", r.data, 32)[0] & 0xFFFFFF == 0x00ff00
+
+
+class RawWayland:
+    """a Wayland client that sends what a library would not (test/fuzz/wlfuzz.py)"""
+
+    def __init__(self, env):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(5)
+        self.sock.connect(os.path.join(env["XDG_RUNTIME_DIR"], env["WAYLAND_DISPLAY"]))
+        self.last, self.buffer = 2, b""
+        self.send(1, 1, 2)                                          # wl_display.get_registry
+        self.globals = {}
+        for obj, opcode, body in self.sync():
+            if (obj, opcode) == (2, 0):
+                name, n = struct.unpack_from("=II", body)
+                self.globals[body[8:7 + n].decode()] = name
+
+    def new(self):
+        self.last += 1
+        return self.last
+
+    def send(self, obj, opcode, *args, fds=()):
+        """args: numbers (signed or not) and strings"""
+        body = b""
+        for a in args:
+            if isinstance(a, str):
+                a = a.encode() + b"\0"
+                body += struct.pack("=I", len(a)) + a + b"\0" * (-len(a) % 4)
+            else:
+                body += struct.pack("=I", a & 0xFFFFFFFF)
+        socket.send_fds(self.sock, [struct.pack("=IHH", obj, opcode, 8 + len(body)) + body], fds)
+
+    def bind(self, interface, version=1):
+        i = self.new()
+        self.send(2, 0, self.globals[interface], interface, version, i)
+        return i
+
+    def sync(self):
+        """the events up to now; an error ends it with a wl_display.error"""
+        cb, events = self.new(), []
+        self.send(1, 0, cb)
+        while not events or (events[-1][0] != cb and events[-1][:2] != (1, 0)):
+            while len(self.buffer) < 8 or len(self.buffer) < (size := self.buffer[6] | self.buffer[7] << 8):
+                data = self.sock.recv(65536)
+                assert data, "wx11 closed the connection without an error"
+                self.buffer += data
+            obj, opcode = struct.unpack_from("=IH", self.buffer)
+            events.append((obj, opcode, self.buffer[8:size]))
+            self.buffer = self.buffer[size:]
+        return events
+
+    def error(self):
+        """(object, code) of the protocol error, or None"""
+        obj, opcode, body = self.sync()[-1]
+        return struct.unpack_from("=II", body) if (obj, opcode) == (1, 0) else None
+
+
+class TestHostileClient:
+    """One client must not end or block WX11 for the others."""
+
+    @pytest.fixture
+    def raw(self, wx11):
+        yield RawWayland(wx11)
+        assert RawWayland(wx11).error() is None, "WX11 does not answer others any more"
+
+    @pytest.mark.parametrize("opcode", [2, 3])
+    def test_subsurface_relative_to_itself(self, raw, opcode):
+        compositor, sub = raw.bind("wl_compositor"), raw.bind("wl_subcompositor")
+        parent, child, role = raw.new(), raw.new(), raw.new()
+        raw.send(compositor, 0, parent)
+        raw.send(compositor, 0, child)
+        raw.send(sub, 1, role, child, parent)
+        raw.send(role, opcode, child)                               # place_above, place_below
+        assert raw.error() == (role, 0)
+
+    @pytest.mark.parametrize("size", [0, -1])
+    def test_shm_pool_without_a_size(self, raw, size):
+        shm, pool = raw.bind("wl_shm"), raw.new()
+        with tempfile.TemporaryFile() as f:
+            f.truncate(4096)
+            raw.send(shm, 0, pool, 4096, fds=[f.fileno()])
+        raw.send(pool, 2, size)                                     # resize
+        assert raw.error() == (pool, 2)
+
+    def _popup(self, raw, parent_of):
+        """two surfaces that are popups; parent_of says whose parent is which"""
+        compositor, wm = raw.bind("wl_compositor"), raw.bind("xdg_wm_base")
+        positioner = raw.new()
+        raw.send(wm, 1, positioner)
+        raw.send(positioner, 1, 50, 40)
+        raw.send(positioner, 2, 0, 0, 10, 10)
+        surfaces = []
+        for _ in parent_of:
+            surface, xdg = raw.new(), raw.new()
+            raw.send(compositor, 0, surface)
+            raw.send(wm, 2, xdg, surface)
+            surfaces.append(xdg)
+        popups = []
+        for xdg, parent in zip(surfaces, parent_of):
+            popups.append(raw.new())
+            raw.send(xdg, 2, popups[-1], surfaces[parent], positioner)
+        return popups
+
+    @pytest.mark.parametrize("parent_of", [[0], [1, 0]], ids=["itself", "each other"])
+    def test_popups_without_a_toplevel(self, raw, parent_of):
+        for popup in reversed(self._popup(raw, parent_of)):
+            raw.send(popup, 0)                                      # destroy
+        raw.sync()

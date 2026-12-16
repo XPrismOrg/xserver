@@ -24,3 +24,20 @@ was sent before). To repeat it, and to cut it down to the requests it takes:
 Only open `.ops` files you made yourself: they are Python pickles.
 
 Add a test for what was fixed to `test/pyxtest/test_fuzz_findings.py`.
+
+## WX11
+
+`wlfuzz.py` does the same for [WX11](../../wx11/README.md): Wayland clients show
+windows and popups and then send random requests, while an X client sends input
+and messages to their windows. It starts an Xvfb and a wx11 of its own. Use a
+debug build, which checks for overflows:
+
+    cargo build --manifest-path wx11/Cargo.toml
+    test/fuzz/wlfuzz.py --xvfb build/hw/vfb/Xvfb --wx11 wx11/target/debug/wx11 \
+                        --wayland /usr/share/wayland/wayland.xml \
+                        --protocols /usr/share/wayland-protocols \
+                        --out /tmp/wlfuzz --seconds 300 --seed 1
+
+`--batch SEED:N` repeats a batch that found something. Timing matters, so it may
+take a few attempts. Tests for what was fixed are in `TestHostileClient` in
+`test/pyxtest/test_wx11.py`.
