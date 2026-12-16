@@ -38,6 +38,11 @@ pub enum Event {
     Leave(u32, u32),
     /// the pointer moved to x, y in the window
     Motion(u32, f64, f64, u32),
+    /// the pointer moved to x, y in the window it is locked in
+    LockedMotion(f64, f64),
+    /// while the pointer is locked: how the mouse moved, accelerated and
+    /// as the device said; time
+    RawMotion((f64, f64), (f64, f64), u32),
     TouchDown(u32, u32, f64, f64, u32),
     TouchMotion(u32, u32, f64, f64, u32),
     TouchUp(u32, u32, u32),
@@ -75,6 +80,27 @@ pub enum Event {
     State(u32, bool, bool),
     /// the X server is done with a presented pixmap (PresentIdleNotify)
     PresentIdle(u32),
+}
+
+/// an axis of a pointer that says where it is, not how it moved
+struct Absolute {
+    range: f64,
+    last: Option<f64>,
+}
+
+fn xi2_button(b: &xinput::ButtonPressEvent, pressed: bool) -> Event {
+    Event::Button(
+        b.event,
+        b.detail as u8,
+        pressed,
+        f64::from(b.event_x) / 65536.0,
+        f64::from(b.event_y) / 65536.0,
+        b.time,
+    )
+}
+
+fn fp3232(v: &xinput::Fp3232) -> f64 {
+    f64::from(v.integral) + f64::from(v.frac) / 4294967296.0
 }
 
 /// the selections WX11 bridges: CLIPBOARD (copy and paste) and PRIMARY
@@ -153,7 +179,10 @@ fn connect_path(
 }
 
 pub struct XSide {
+    /// XInput 2.2: touch, and raw motion for a locked pointer
     touch: bool,
+    /// by device: how to read raw events of the ones with absolute axes
+    absolute: RefCell<HashMap<u16, [Option<Absolute>; 2]>>,
     conn: RustConnection,
     /// DRI3 1.2 and Present 1.2: dma-buf buffers become pixmaps, shown
     /// with PresentPixmap
@@ -344,6 +373,7 @@ impl XSide {
         }
         Ok(XSide {
             touch,
+            absolute: RefCell::default(),
             gpu,
             conn,
             root,
@@ -995,6 +1025,127 @@ impl XSide {
             .ok()
             .and_then(|c| c.reply().ok())
             .is_some_and(|r| r.status == GrabStatus::SUCCESS)
+    }
+
+    /// keep the pointer in win (a game's window); its events go on as usual
+    pub fn confine_pointer(&self, win: u32) -> bool {
+        let mask = EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION;
+        self.conn
+            .grab_pointer(
+                true,
+                win,
+                mask,
+                GrabMode::ASYNC,
+                GrabMode::ASYNC,
+                win,
+                x11rb::NONE,
+                x11rb::CURRENT_TIME,
+            )
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .is_some_and(|r| r.status == GrabStatus::SUCCESS)
+    }
+
+    /// the master pointer, as XInput 2 knows it
+    fn master_pointer(&self) -> Option<u16> {
+        let reply = self.conn.xinput_xi_get_client_pointer(x11rb::NONE).ok()?;
+        reply.reply().ok().filter(|r| r.set).map(|r| r.deviceid)
+    }
+
+    /// take all pointer input, for win, with how the mouse moves: raw events
+    /// go to the owner of an XInput 2 grab
+    pub fn lock_pointer(&self, win: u32) -> bool {
+        if !self.touch {
+            return false; // no XInput 2
+        }
+        self.absolute.borrow_mut().clear();
+        let mask = XIEventMask::BUTTON_PRESS
+            | XIEventMask::BUTTON_RELEASE
+            | XIEventMask::MOTION
+            | XIEventMask::RAW_MOTION;
+        self.master_pointer()
+            .and_then(|device| {
+                self.conn
+                    .xinput_xi_grab_device(
+                        win,
+                        x11rb::CURRENT_TIME,
+                        x11rb::NONE,
+                        device,
+                        GrabMode::ASYNC,
+                        GrabMode::ASYNC,
+                        xinput::GrabOwner::NO_OWNER,
+                        &[u32::from(mask)],
+                    )
+                    .ok()
+            })
+            .and_then(|c| c.reply().ok())
+            .is_some_and(|r| r.status == GrabStatus::SUCCESS)
+    }
+
+    pub fn unlock_pointer(&self) {
+        if let Some(device) = self.master_pointer() {
+            let _ = self
+                .conn
+                .xinput_xi_ungrab_device(x11rb::CURRENT_TIME, device);
+        }
+    }
+
+    pub fn warp_pointer(&self, win: u32, x: i32, y: i32) {
+        let _ = self
+            .conn
+            .warp_pointer(x11rb::NONE, win, 0, 0, 0, 0, x as i16, y as i16);
+    }
+
+    /// the x and y of a raw event as movement in pixels: tablets, and the
+    /// mice of virtual machines, say where they are instead
+    fn raw_motion(&self, e: &xinput::RawMotionEvent) -> Option<Event> {
+        let mut values = e.axisvalues.iter().zip(&e.axisvalues_raw);
+        let mut absolute = self.absolute.borrow_mut();
+        let axes = absolute
+            .entry(e.sourceid)
+            .or_insert_with(|| self.absolute_axes(e.sourceid));
+        let (w, h) = self.screen_size();
+        let mut moved = [(0.0, 0.0); 2];
+        for (bit, (axis, pixels)) in axes.iter_mut().zip([w, h]).enumerate() {
+            if e.valuator_mask.first()? & (1 << bit) == 0 {
+                continue;
+            }
+            let (v, r) = values.next()?;
+            let (v, r) = (fp3232(v), fp3232(r));
+            moved[bit] = match axis {
+                None => (v, r),
+                Some(a) => {
+                    let d = a
+                        .last
+                        .map_or(0.0, |last| (r - last) / a.range * f64::from(pixels));
+                    a.last = Some(r);
+                    (d, d)
+                }
+            };
+        }
+        let [x, y] = moved;
+        (moved != [(0.0, 0.0); 2]).then_some(Event::RawMotion((x.0, y.0), (x.1, y.1), e.time))
+    }
+
+    /// the x and y axes of a device that says where it is
+    fn absolute_axes(&self, device: u16) -> [Option<Absolute>; 2] {
+        let mut axes = [None, None];
+        let reply = self
+            .conn
+            .xinput_xi_query_device(device)
+            .ok()
+            .and_then(|c| c.reply().ok());
+        for info in reply.iter().flat_map(|r| &r.infos) {
+            for class in &info.classes {
+                if let xinput::DeviceClassData::Valuator(v) = &class.data {
+                    let range = fp3232(&v.max) - fp3232(&v.min);
+                    if v.number < 2 && v.mode == xinput::ValuatorMode::ABSOLUTE && range > 0.0 {
+                        axes[usize::from(v.number)] = Some(Absolute { range, last: None });
+                    }
+                }
+            }
+        }
+        axes
     }
 
     pub fn ungrab_pointer(&self) {
@@ -1662,6 +1813,14 @@ impl XSide {
                     t.time,
                 )),
                 XEvent::XinputTouchEnd(t) => out.push(Event::TouchUp(t.event, t.detail, t.time)),
+                // (while the pointer is locked: nothing else selects these)
+                XEvent::XinputRawMotion(e) => out.extend(self.raw_motion(&e)),
+                XEvent::XinputMotion(m) => out.push(Event::LockedMotion(
+                    f64::from(m.event_x) / 65536.0,
+                    f64::from(m.event_y) / 65536.0,
+                )),
+                XEvent::XinputButtonPress(b) => out.push(xi2_button(&b, true)),
+                XEvent::XinputButtonRelease(b) => out.push(xi2_button(&b, false)),
                 XEvent::XinputHierarchy(_) => out.push(Event::TouchDevicesChanged),
                 XEvent::ButtonPress(b) => out.push(Event::Button(
                     b.event,

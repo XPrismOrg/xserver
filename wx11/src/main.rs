@@ -18,6 +18,7 @@
 // bridges the clipboard.
 
 mod guard;
+mod lock;
 mod touch;
 mod x;
 
@@ -68,6 +69,8 @@ use smithay::wayland::dmabuf::{
     get_dmabuf, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
 };
 use smithay::wayland::output::{OutputHandler, OutputManagerState};
+use smithay::wayland::pointer_constraints::PointerConstraintsState;
+use smithay::wayland::relative_pointer::RelativePointerManagerState;
 use smithay::wayland::selection::data_device::{
     clear_data_device_selection, request_data_device_client_selection, set_data_device_focus,
     set_data_device_selection, start_dnd, with_source_metadata, ClientDndGrabHandler,
@@ -313,6 +316,13 @@ pub struct State {
     /// back to the client on PresentIdle
     presented: HashMap<(usize, u32), WlBuffer>,
     present_serial: u32,
+    /// the pointer lock or confinement in effect (lock.rs)
+    lock: Option<lock::Lock>,
+    lock_refused: Option<Instant>,
+    /// where the pointer was last, for relative motion
+    last_motion: Option<(u32, f64, f64)>,
+    _pointer_constraints: PointerConstraintsState,
+    _relative_pointer: RelativePointerManagerState,
 }
 
 #[derive(Default)]
@@ -1329,6 +1339,13 @@ impl State {
                 time,
             },
         );
+        let before = self.last_motion.replace((window, x, y));
+        if let Some((_, bx, by)) = before.filter(|b| b.0 == window) {
+            let delta = (x - bx, y - by);
+            if delta != (0.0, 0.0) {
+                self.relative_motion(delta, delta, time);
+            }
+        }
         pointer.frame(self);
     }
 
@@ -1487,10 +1504,21 @@ impl State {
                 x::Event::Focus(win, focused) => self.keyboard_focus(win, focused),
                 x::Event::PresentIdle(pixmap) => self.present_idle(conn, pixmap),
                 x::Event::Key(win, code, pressed, time) => self.key(win, code, pressed, time),
+                // a locked pointer stays where it is, for the client
+                x::Event::Enter(..) | x::Event::Motion(..) | x::Event::Leave(..)
+                    if self.pointer_is_locked(conn) => {}
+                x::Event::LockedMotion(px, py) => self.locked_motion(px, py),
+                x::Event::RawMotion(delta, raw, time) => {
+                    if self.pointer_is_locked(conn) {
+                        self.relative_motion(delta, raw, time);
+                        self.pointer.clone().frame(self);
+                    }
+                }
                 x::Event::Enter(win, px, py, time) | x::Event::Motion(win, px, py, time) => {
                     self.pointer_motion(win, px, py, time)
                 }
                 x::Event::Leave(win, time) => {
+                    self.last_motion = None;
                     let pointer = self.pointer.clone();
                     let left = self.surface_for_window(win);
                     if left.is_none() || pointer.current_focus() != left {
@@ -3056,6 +3084,11 @@ fn main() {
         pixmaps: HashMap::new(),
         presented: HashMap::new(),
         present_serial: 0,
+        lock: None,
+        lock_refused: None,
+        last_motion: None,
+        _pointer_constraints: PointerConstraintsState::new::<State>(&dh),
+        _relative_pointer: RelativePointerManagerState::new::<State>(&dh),
         to_wayland: HashMap::new(),
         primary_selection: PrimarySelectionState::new::<State>(&dh),
         keyboard,
@@ -3109,6 +3142,7 @@ fn main() {
         }
         // events x11rb read while waiting for a reply
         state.handle_x_events();
+        state.update_lock();
         let _ = state.dh.flush_clients();
         state.drop_gone_clients();
         if !state.flush_x() {

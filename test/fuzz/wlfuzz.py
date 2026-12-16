@@ -26,7 +26,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pyxtest"))
 from xclient import RawX11Connection  # noqa: E402
 
 PROTOCOLS = ("xdg-shell", "linux-dmabuf-v1", "linux-dmabuf-unstable-v1", "primary-selection-unstable-v1",
-             "xdg-output-unstable-v1", "security-context-v1")
+             "xdg-output-unstable-v1", "security-context-v1", "pointer-constraints-unstable-v1",
+             "relative-pointer-unstable-v1", "viewporter", "fractional-scale-v1", "text-input-unstable-v3",
+             "idle-inhibit-unstable-v1")
 Arg = collections.namedtuple("Arg", "name type interface null enum")
 Message = collections.namedtuple("Message", "name args since destructor")
 
@@ -208,6 +210,8 @@ class Client:
         self.window()
         if rng.random() < 0.5:
             self.popup()
+        if rng.random() < 0.5 and "zwp_pointer_constraints_v1" in self.g:
+            self.lock()
 
     def surface(self):
         s = self.new("wl_surface", self.objects[self.g["wl_compositor"]][1])
@@ -242,6 +246,16 @@ class Client:
         self.send(child, 6)
         self.send(self.parent, 6)
 
+    def lock(self):
+        """as a game does: lock or confine the pointer, and read its motion"""
+        pointer = next(i for i, (n, _) in self.objects.items() if n == "wl_pointer")
+        self.send(self.g["zwp_relative_pointer_manager_v1"], 1, "ii",
+                  self.new("zwp_relative_pointer_v1", 1), pointer)
+        opcode = self.rng.choice((1, 2))
+        kind = ("zwp_locked_pointer_v1", "zwp_confined_pointer_v1")[opcode - 1]
+        self.send(self.g["zwp_pointer_constraints_v1"], opcode, "iiiii", self.new(kind, 1),
+                  self.parent, pointer, 0, self.rng.choice((1, 2)))
+
     def popup(self):
         pos = self.new("xdg_positioner", self.objects[self.g["xdg_wm_base"]][1])
         self.send(self.g["xdg_wm_base"], 1, "i", pos)
@@ -260,6 +274,7 @@ class Client:
              ("xdg_surface", "set_window_geometry"), ("wl_surface", "set_buffer_scale"),
              ("zwp_linux_buffer_params_v1", "create"), ("zwp_linux_buffer_params_v1", "create_immed"),
              ("zwp_linux_buffer_params_v1", "add"), ("wp_security_context_v1", "commit"),
+             ("zwp_pointer_constraints_v1", "lock_pointer"), ("zwp_pointer_constraints_v1", "confine_pointer"),
              ("wl_subsurface", "place_above"), ("wl_subsurface", "place_below")}
     NUMBERS = (0, 1, 2, 3, 4, 7, 16, 31, 64, 100, 255, 256, 640, 1000, 32766, 32767, 32768, 65535, 65536,
                0x3FFFFFFF, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, 0xFFFFFFFE, 0xFFFF8000)
@@ -402,6 +417,10 @@ class XSide:
             if what == 0:
                 send(struct.pack("<BxHIIhhHHhh", 41, 6, 0, win, 0, 0, 0, 0,
                                  rng.randrange(-5, 150), rng.randrange(-5, 150)))       # WarpPointer
+                if rng.random() < 0.5:          # a pointer lock needs the focus too
+                    send(struct.pack("<BBHII", 42, 1, 3, win, 0))
+                send(struct.pack("<BBHBBxxIIxxxxxxxxhhxxxxxxxx", self.xtest, 2, 9, 6, 1, 0, 0,
+                                 rng.randrange(-40, 40), rng.randrange(-40, 40)))       # relative motion
             else:
                 kind = rng.choice(((4, 5), (4, 4), (5, 5), (2, 3)))
                 for t in kind:
@@ -412,7 +431,8 @@ class XSide:
             send(struct.pack("<BBHII", 42, 1, 3, win, 0))                               # SetInputFocus
         elif what == 4:
             mask, values = rng.choice(((1, 1), (2, 1), (4, 1), (8, 1), (12, 2), (15, 4))), []
-            values = [rng.choice((0, 1, 50, 300, 5000, 32767)) if i else rng.randrange(-50, 200) & 0xFFFFFFFF
+            # (an ARGB window of 32767x32767 is a picture of 4 GB)
+            values = [rng.choice((0, 1, 50, 300, 4000)) if i else rng.randrange(-50, 200) & 0xFFFFFFFF
                       for i in range(mask[1])]
             send(struct.pack(f"<BxHIHxx{len(values)}I", 12, 3 + len(values), win, mask[0], *values))
         elif what == 5:

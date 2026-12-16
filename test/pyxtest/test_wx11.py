@@ -1829,6 +1829,135 @@ def test_client_cursor_is_shown(xserver, client):
     assert struct.unpack_from("<I", r.data, 32)[0] & 0xFFFFFF == 0x00ff00
 
 
+class TestPointerLock:
+    """zwp_pointer_constraints_v1 and zwp_relative_pointer_v1 (games)"""
+
+    def _start(self, xserver, client, *args):
+        c, win = _shown(xserver, client, "a game", *args)
+        inp = Input(xserver)
+        inp.focus(win)
+        c.wait_for("keyboard enter")
+        inp.fake(MOTION_NOTIFY, x=30, y=20)
+        c.wait_for("pointer enter 30 20")
+        return c, win, inp
+
+    def _pointer(self, inp):
+        r = _reply(inp.c, inp.c.send_request(struct.pack("<BxHI", 38, 2, inp.c.root_window)))
+        return struct.unpack_from("<hh", r.data, 16)
+
+    def _wait_pointer(self, inp, want):
+        end = time.monotonic() + 5
+        while (at := self._pointer(inp)) != want and time.monotonic() < end:
+            time.sleep(0.02)
+        assert at == want
+
+    def _move(self, inp, dx, dy):
+        inp.fake(MOTION_NOTIFY, 1, dx, dy)      # relative
+
+    def test_locked_pointer_stays_and_reports_motion(self, xserver, client):
+        c, _win, inp = self._start(xserver, client, "--lock")
+        c.wait_for("locked")
+        c.heard(0.2)            # (motion from before the lock)
+        # further than the window and the screen go
+        for _ in range(20):
+            self._move(inp, 100, -70)
+        for _ in range(20):
+            c.wait_for("relative 100 -70 100 -70")
+        self._wait_pointer(inp, (30, 20))
+        # buttons and the wheel still go to the game, and nothing else did
+        inp.fake(BUTTON_PRESS, 1)
+        inp.fake(BUTTON_RELEASE, 1)
+        c.wait_for("button 0x110 pressed")
+        c.wait_for("button 0x110 released")
+        inp.fake(BUTTON_PRESS, 5)
+        inp.fake(BUTTON_RELEASE, 5)
+        c.wait_for("axis vertical 15")
+        assert not [line for line in c.heard() if line.startswith(("motion", "pointer"))]
+
+    def test_motion_goes_to_nobody_else(self, xserver, client):
+        c, _win, inp = self._start(xserver, client, "--lock")
+        c.wait_for("locked")
+        # an X client wants all the pointer's motion on the root window
+        spy = RawX11Connection(xserver.display_num)
+        spy.send_request(struct.pack("<BBHIII", 2, 0, 4, spy.root_window, 1 << 11, 1 << 6))
+        _pixel(spy, spy.root_window, 0, 0)
+        self._move(inp, 5, 5)
+        c.wait_for("relative 5 5 5 5")
+        assert spy.recv_response(timeout=0.5) is None
+
+    def test_destroying_the_lock_frees_the_pointer_at_the_hint(self, xserver, client):
+        c, _win, inp = self._start(xserver, client, "--lock", "--hint", "7,9")
+        c.wait_for("locked")
+        self._move(inp, 5, 5)
+        c.wait_for("relative 5 5 5 5")
+        inp.key(X_KEY_A)
+        self._wait_pointer(inp, (7, 9))
+        self._move(inp, 3, 4)
+        c.wait_for("motion 10 13")
+        self._wait_pointer(inp, (10, 13))
+
+    def test_lock_ends_with_the_focus_and_comes_back(self, xserver, client):
+        c, win, inp = self._start(xserver, client, "--lock")
+        c.wait_for("locked")
+        inp.focus(inp.c.root_window)
+        c.wait_for("unlocked")
+        self._move(inp, 10, 10)
+        self._wait_pointer(inp, (40, 30))
+        inp.focus(win)
+        c.wait_for("locked")
+        self._move(inp, 10, 10)
+        c.wait_for("relative 10 10 10 10")
+        self._wait_pointer(inp, (40, 30))
+
+    def test_oneshot_lock_does_not_come_back(self, xserver, client):
+        c, win, inp = self._start(xserver, client, "--lock", "--oneshot")
+        c.wait_for("locked")
+        inp.focus(inp.c.root_window)
+        c.wait_for("unlocked")
+        inp.focus(win)
+        c.wait_for("keyboard enter")
+        self._move(inp, 5, 5)
+        self._wait_pointer(inp, (35, 25))
+        assert "locked" not in c.heard()
+
+    def test_no_lock_without_the_keyboard(self, xserver, client):
+        c, _win = _shown(xserver, client, "in the background", "--lock")
+        inp = Input(xserver)
+        inp.focus(inp.c.root_window)
+        inp.fake(MOTION_NOTIFY, x=30, y=20)
+        c.wait_for("pointer enter 30 20")
+        self._move(inp, 5, 5)
+        c.wait_for("motion 35 25")
+        assert "locked" not in c.heard()
+
+    def test_the_pointer_is_free_after_the_game_is_gone(self, xserver, client):
+        c, _win, inp = self._start(xserver, client, "--lock")
+        c.wait_for("locked")
+        c.p.kill()
+        end = time.monotonic() + 5
+        while self._pointer(inp) == (30, 20) and time.monotonic() < end:
+            self._move(inp, 5, 5)
+            time.sleep(0.05)
+        assert self._pointer(inp) != (30, 20)
+
+    def test_confined_pointer_stays_in_the_window(self, xserver, client):
+        c, _win, inp = self._start(xserver, client, "--confine")
+        c.wait_for("confined")
+        self._move(inp, 10, 5)
+        c.wait_for("motion 40 25")
+        c.wait_for("relative 10 5 10 5")
+        self._move(inp, 500, 500)
+        self._wait_pointer(inp, (63, 47))       # its last pixel
+        inp.key(X_KEY_A)
+        # free once WX11 has heard that the client gave it up
+        end = time.monotonic() + 5
+        while self._pointer(inp) == (63, 47) and time.monotonic() < end:
+            self._move(inp, 10, 10)
+            time.sleep(0.05)
+        x, y = self._pointer(inp)
+        assert x > 63 and y > 47
+
+
 class RawWayland:
     """a Wayland client that sends what a library would not (test/fuzz/wlfuzz.py)"""
 
