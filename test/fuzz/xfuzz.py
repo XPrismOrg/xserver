@@ -790,6 +790,7 @@ def main():
     p.add_argument("--replay")
     p.add_argument("--minimize", action="store_true")
     a = p.parse_args()
+    a.server = os.path.abspath(a.server)         # it runs in a directory of its own
     out = Path(a.out)
 
     if a.replay:
