@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from proto import xi, xtest
 from xclient import Extension, RawX11Connection, X11Error
+from ximserver import OVER_THE_SPOT, PRESS_MASK, RELEASE_MASK, SPACE, XimServer
 
 TARGET = Path(os.environ.get("WX11_DIR", Path(__file__).parents[2] / "wx11" / "target" / "debug"))
 WX11, CLIENT = TARGET / "wx11", TARGET / "wx11-test-client"
@@ -2139,6 +2140,185 @@ def _set_dpi(conn, dpi):
 def _resize(conn, win, w, h):
     conn.send_request(struct.pack("<BxHIHxxII", X_CONFIGURE_WINDOW, 5, win,
                                   CW_WIDTH | CW_HEIGHT, w, h))
+
+
+class TestInputMethod:
+    """zwp_text_input_v3: Wayland clients use the X input method (XIM)"""
+
+    N, I, RETURN = 57, 31, 36
+
+    def _start(self, xserver, client, *args, title="writing"):
+        c, win = _shown(xserver, client, title, "--text", "10,12,2,16", *args)
+        inp = Input(xserver)
+        inp.focus(win)
+        c.wait_for("keyboard enter")
+        return c, win, inp
+
+    @pytest.fixture
+    def im(self, xserver):
+        with XimServer(xserver.display_num) as server:
+            yield server
+
+    def test_text_is_composed(self, xserver, im, client):
+        c, win, inp = self._start(xserver, client)
+        c.wait_for("text enter")
+        im.wait_for("focus")
+        inp.key(self.N)
+        c.wait_for("preedit 1 n")
+        inp.key(self.I)
+        c.wait_for("preedit 2 ni")
+        c.heard(0.2)
+        im.pause = 0.2
+        inp.key(SPACE)
+        assert c.heard(0.5) == ["commit 中文", "preedit none"]
+        # (the client saw none of those keys, and no state in between)
+        inp.key(self.RETURN)                # not for the input method
+        c.wait_for("key 28 pressed")
+        c.wait_for("key 28 released")
+
+    def test_context(self, xserver, im, client):
+        c, win, inp = self._start(xserver, client)
+        ic, values = im.wait_for("create")
+        assert struct.unpack("<I", values["inputStyle"])[0] == 0x402
+        assert struct.unpack("<I", values["clientWindow"])[0] == win
+        assert im.wait_for("focus") == ic
+        assert im.wait_for("spot") == (10, 28)          # below the cursor
+        c.stop()
+
+    def test_long_text(self, xserver, im, client):
+        im.text = b"0123456789" * 900
+        c, win, inp = self._start(xserver, client)
+        im.wait_for("focus")
+        inp.key(self.N)
+        inp.key(SPACE)
+        text = ""
+        while len(text) < 9000:
+            got = [line[7:] for line in c.heard(1.0) if line.startswith("commit ")]
+            assert got, len(text)
+            assert all(len(t) <= 4000 for t in got)     # a Wayland message has 4096 bytes
+            text += "".join(got)
+        assert text == "0123456789" * 900
+
+    def test_other_style(self, xserver, client):
+        """an input method that shows what is composed itself"""
+        with XimServer(xserver.display_num, styles=(0x408, OVER_THE_SPOT)) as im:
+            c, win, inp = self._start(xserver, client)
+            _ic, values = im.wait_for("create")
+            assert struct.unpack("<I", values["inputStyle"])[0] == OVER_THE_SPOT
+            im.wait_for("focus")
+            inp.key(self.N)
+            inp.key(SPACE)
+            c.wait_for("commit 中文")
+            assert not [line for line in c.heard(0.2) if "preedit" in line]
+
+    def test_passwords_are_not_for_it(self, xserver, im, client):
+        c, win, inp = self._start(xserver, client, "--password")
+        c.wait_for("text enter")
+        c.heard(0.3)
+        inp.key(self.N)
+        c.wait_for("key 49 pressed")
+        assert not [w for w, _ in im.heard if w == "key"]
+
+    def test_client_without_text_input(self, xserver, im, client):
+        c, win = _shown(xserver, client, "a game")
+        inp = Input(xserver)
+        inp.focus(win)
+        inp.key(self.N)
+        c.wait_for("key 49 pressed")
+        assert not im.heard
+
+    def test_focus_moves(self, xserver, im, client):
+        a, wa, inp = self._start(xserver, client)
+        one = im.wait_for("focus")
+        inp.key(self.N)
+        a.wait_for("preedit 1 n")
+        b, wb, inp = self._start(xserver, client, title="two")
+        a.wait_for("text leave")
+        # what was being composed is given up
+        assert im.wait_for("reset") == one
+        assert im.wait_for("unfocus") == one
+        b.wait_for("text enter")
+        assert im.wait_for("focus") != one
+        inp.key(self.I)
+        b.wait_for("preedit 1 i")
+        assert not [line for line in a.heard(0.2) if line.startswith(("preedit", "commit"))]
+        inp.focus(wa)                       # the same context as before
+        a.wait_for("text enter")
+        assert im.wait_for("focus") == one
+
+    def test_key_released_before_it_comes_back(self, xserver, client):
+        """else it would repeat for ever; this input method hears nothing of
+        keys being released"""
+        with XimServer(xserver.display_num, forward=PRESS_MASK) as im:
+            c, win, inp = self._start(xserver, client)
+            im.wait_for("focus")
+            im.hold = []
+            inp.key(self.RETURN)
+            im.wait_for("key")
+            assert not [line for line in c.heard(0.3) if line.startswith("key ")]
+            im.give_back()
+            c.wait_for("key 28 pressed")
+            c.wait_for("key 28 released")
+            inp.fake(KEY_PRESS, self.RETURN)    # and the usual way
+            c.wait_for("key 28 pressed")
+            assert "key 28 released" not in c.heard(0.3)
+            inp.fake(KEY_RELEASE, self.RETURN)
+            c.wait_for("key 28 released")
+
+    def test_input_method_ends(self, xserver, client):
+        with XimServer(xserver.display_num) as im:
+            c, win, inp = self._start(xserver, client)
+            im.wait_for("focus")
+            inp.key(self.N)
+            c.wait_for("preedit 1 n")
+        c.wait_for("text leave")
+        inp.key(self.I)
+        c.wait_for("key 23 pressed")
+        assert "key 49 pressed" not in c.pending        # that one was used
+        with XimServer(xserver.display_num) as im:      # it is restarted
+            c.wait_for("text enter")
+            im.wait_for("focus")
+            inp.key(self.N)
+            c.wait_for("preedit 1 n")
+
+    def test_input_method_hangs(self, xserver, client):
+        both = PRESS_MASK | RELEASE_MASK
+        with XimServer(xserver.display_num, sync=both) as im:
+            c, win, inp = self._start(xserver, client)
+            im.wait_for("focus")
+            inp.key(self.RETURN)
+            c.wait_for("key 28 released")
+            im.answer = False
+            inp.key(self.RETURN)
+            im.wait_for("key")
+            c.heard(0.2)
+            c.wait_for("key 28 pressed", timeout=10)    # the client gets it after all
+            c.wait_for("key 28 released")
+            inp.key(self.I)
+            c.wait_for("key 23 pressed", timeout=1)
+
+    @pytest.mark.parametrize("wx11_env", [{"XMODIFIERS": "@im=two"}, {"XMODIFIERS": "@im=none"}],
+                             ids=["named", "none"])
+    def test_xmodifiers(self, xserver, wx11_env, client):
+        with XimServer(xserver.display_num, name="one") as one, \
+                XimServer(xserver.display_num, name="two") as two:
+            c, win, inp = self._start(xserver, client)
+            if wx11_env["XMODIFIERS"] == "@im=two":
+                two.wait_for("focus")
+            else:
+                inp.key(self.N)
+                c.wait_for("key 49 pressed")
+                assert not two.clients
+            assert not one.clients
+
+    def test_scaled(self, xserver, im, client):
+        c, win, inp = self._start(xserver, client, "--fractional")
+        im.wait_for("focus")
+        conn = RawX11Connection(xserver.display_num)
+        _set_dpi(conn, 144)
+        im.heard.clear()
+        c.wait_for("scale 180")
+        assert im.wait_for("spot") == (15, 42)
 
 
 class RawWayland:

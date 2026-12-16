@@ -22,6 +22,17 @@ use x11rb::wrapper::ConnectionExt as _;
 use x11rb_protocol::parse_display::parse_display;
 use x11rb_protocol::xauth::get_auth;
 
+/// what an input method's X events say
+pub enum ImEvent {
+    /// its window for messages
+    Connected(u32),
+    /// a part of a message; true: more follows
+    Part(Vec<u8>, bool),
+    /// a message is in this property
+    Message(u32),
+    Destroyed(u32),
+}
+
 pub enum Event {
     /// the window manager asks to close the window (WM_DELETE_WINDOW)
     Close(u32),
@@ -31,8 +42,9 @@ pub enum Event {
     Resized(u32, u32, u32),
     /// the window got (true) or lost the keyboard focus
     Focus(u32, bool),
-    /// a key went down (true) or up; X keycode (= xkb keycode), time
-    Key(u32, u32, bool, u32),
+    /// a key went down or up: the event as it came (its second byte is the
+    /// X keycode, which is the xkb keycode)
+    Key(u32, [u8; 32]),
     /// the pointer entered the window, at x, y
     Enter(u32, f64, f64, u32),
     /// the pointer left the window
@@ -79,6 +91,10 @@ pub enum Event {
     DndTargetFinished(u32, bool),
     /// the window manager changed _NET_WM_STATE: maximized, fullscreen
     State(u32, bool, bool),
+    /// about the input method (xim.rs)
+    Im(ImEvent),
+    /// the list of input methods changed
+    ImServersChanged,
     /// the X resources (RESOURCE_MANAGER on the root window) changed
     ResourcesChanged,
     /// the X server is done with a presented pixmap (PresentIdleNotify)
@@ -212,6 +228,7 @@ pub struct XSide {
     wx11_selection: u32,
     wx11_primary: u32,
     xdnd: Xdnd,
+    xim: XimAtoms,
     /// an InputOnly window that owns and requests selections
     sel_win: u32,
     incr: u32,
@@ -225,6 +242,14 @@ pub struct XSide {
     names: RefCell<HashMap<u32, String>>,
     /// the target each answer property of sel_win was asked for in
     asked: RefCell<HashMap<u32, String>>,
+}
+
+/// the atoms of the X input method protocol's transport
+struct XimAtoms {
+    servers: u32,
+    xconnect: u32,
+    protocol: u32,
+    more: u32,
 }
 
 /// the atoms of the XDND protocol (drag and drop between X clients,
@@ -304,6 +329,12 @@ impl XSide {
         let wx11_selection = atom("WX11_SELECTION")?;
         let wx11_primary = atom("WX11_PRIMARY")?;
         let incr = atom("INCR")?;
+        let xim = XimAtoms {
+            servers: atom("XIM_SERVERS")?,
+            xconnect: atom("_XIM_XCONNECT")?,
+            protocol: atom("_XIM_PROTOCOL")?,
+            more: atom("_XIM_MOREDATA")?,
+        };
         let xdnd = Xdnd {
             aware: atom("XdndAware")?,
             enter: atom("XdndEnter")?,
@@ -402,6 +433,7 @@ impl XSide {
             wx11_selection,
             wx11_primary,
             xdnd,
+            xim,
             sel_win,
             incr,
             incoming: RefCell::new(HashMap::new()),
@@ -989,6 +1021,72 @@ impl XSide {
             screen.width_in_pixels as i32,
             screen.height_in_pixels as i32,
         )
+    }
+
+    /// the window of the input method called name, or of any that runs
+    pub fn xim_server(&self, name: Option<&str>) -> Option<u32> {
+        let list = self
+            .conn
+            .get_property(false, self.root, self.xim.servers, AtomEnum::ATOM, 0, 64)
+            .ok()?
+            .reply()
+            .ok()?;
+        let list: Vec<u32> = list.value32().map(|v| v.collect()).unwrap_or_default();
+        list.into_iter()
+            .filter(|a| {
+                let found = self.atom_name(*a);
+                let found = found.as_deref().and_then(|f| f.strip_prefix("@server="));
+                found.is_some_and(|f| name.is_none_or(|n| n == f))
+            })
+            .find_map(|a| {
+                let owner = self.conn.get_selection_owner(a).ok()?.reply().ok()?.owner;
+                (owner != x11rb::NONE).then_some(owner)
+            })
+    }
+
+    /// ask an input method for a window to talk to; it answers on sel_win
+    pub fn xim_connect(&self, server: u32) {
+        self.watch_window(server);
+        // the transport's version 0.0: properties for long messages
+        let data = [self.sel_win, 0, 0, 0, 0];
+        let event = ClientMessageEvent::new(32, server, self.xim.xconnect, data);
+        let _ = self
+            .conn
+            .send_event(false, server, EventMask::NO_EVENT, event);
+    }
+
+    /// hear when another client's window is destroyed
+    pub fn watch_window(&self, window: u32) {
+        let mask = ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY);
+        let _ = self.conn.change_window_attributes(window, &mask);
+    }
+
+    /// send a message to an input method's window
+    pub fn xim_send(&self, to: u32, message: &[u8], property: u32) {
+        let event = if message.len() <= 20 {
+            let mut data = [0; 20];
+            data[..message.len()].copy_from_slice(message);
+            ClientMessageEvent::new(8, to, self.xim.protocol, data)
+        } else {
+            let property = self.atom(&format!("_WX11_XIM_{property}"));
+            let _ = self.conn.change_property8(
+                PropMode::APPEND,
+                to,
+                property,
+                AtomEnum::STRING,
+                message,
+            );
+            let data = [message.len() as u32, property, 0, 0, 0];
+            ClientMessageEvent::new(32, to, self.xim.protocol, data)
+        };
+        let _ = self.conn.send_event(false, to, EventMask::NO_EVENT, event);
+    }
+
+    /// a message that an input method left in a property of sel_win
+    pub fn xim_message(&self, property: u32) -> Option<Vec<u8>> {
+        self.take_property(property)
+            .map(|(_, v)| v)
+            .filter(|v| !v.is_empty())
     }
 
     /// Xft.dpi in the X resources: how large the desktop wants text
@@ -1771,6 +1869,11 @@ impl XSide {
                 {
                     out.push(Event::ResourcesChanged)
                 }
+                XEvent::PropertyNotify(p)
+                    if p.window == self.root && p.atom == self.xim.servers =>
+                {
+                    out.push(Event::ImServersChanged)
+                }
                 // an X client took a chunk of an INCR answer
                 XEvent::PropertyNotify(p) if p.state == Property::DELETE => {
                     self.incr_next(p.window, p.atom)
@@ -1840,10 +1943,28 @@ impl XSide {
                 XEvent::FocusOut(f) if f.detail != NotifyDetail::POINTER => {
                     out.push(Event::Focus(f.event, false))
                 }
-                XEvent::KeyPress(k) => out.push(Event::Key(k.event, k.detail as u32, true, k.time)),
-                XEvent::KeyRelease(k) => {
-                    out.push(Event::Key(k.event, k.detail as u32, false, k.time))
+                XEvent::KeyPress(k) => out.push(Event::Key(k.event, (&k).into())),
+                XEvent::ClientMessage(m)
+                    if m.window == self.sel_win && m.type_ == self.xim.xconnect =>
+                {
+                    if m.format == 32 {
+                        out.push(Event::Im(ImEvent::Connected(m.data.as_data32()[0])))
+                    }
                 }
+                XEvent::ClientMessage(m)
+                    if m.window == self.sel_win
+                        && (m.type_ == self.xim.protocol || m.type_ == self.xim.more) =>
+                {
+                    out.push(Event::Im(match m.format {
+                        8 => {
+                            let more = m.type_ == self.xim.more;
+                            ImEvent::Part(m.data.as_data8().to_vec(), more)
+                        }
+                        _ => ImEvent::Message(m.data.as_data32()[1]),
+                    }))
+                }
+                XEvent::DestroyNotify(d) => out.push(Event::Im(ImEvent::Destroyed(d.window))),
+                XEvent::KeyRelease(k) => out.push(Event::Key(k.event, (&k).into())),
                 XEvent::XinputTouchBegin(t) => out.push(Event::TouchDown(
                     t.event,
                     t.detail,

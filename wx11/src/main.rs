@@ -17,12 +17,15 @@
 // XPrism namespace socket made with xns-listen. WX11's own connection
 // bridges the clipboard.
 
+mod ctext;
 mod guard;
 mod idle;
+mod im;
 mod lock;
 mod scale;
 mod touch;
 mod x;
+mod xim;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -98,6 +101,7 @@ use x::Sel;
 
 use scale::View;
 use smithay::delegate_security_context;
+use smithay::reexports::wayland_protocols::wp::text_input::zv3::server::zwp_text_input_manager_v3::ZwpTextInputManagerV3;
 use smithay::wayland::security_context::{
     SecurityContext, SecurityContextHandler, SecurityContextListenerSource, SecurityContextState,
 };
@@ -328,6 +332,8 @@ pub struct State {
     /// the pointer lock or confinement in effect (lock.rs)
     lock: Option<lock::Lock>,
     idle: idle::Idle,
+    /// input methods and text input (im.rs)
+    im: im::Im,
     _idle_inhibit: IdleInhibitManagerState,
     lock_refused: Option<Instant>,
     /// where the pointer was last, for relative motion
@@ -1563,10 +1569,18 @@ impl State {
         }
     }
 
-    fn key(&mut self, window: u32, keycode: u32, pressed: bool, time: u32) {
+    fn key(&mut self, window: u32, raw: xim::RawKey) {
         // a key event goes to the window X sent it to; make sure that one
         // has the Wayland focus (FocusIn may come after a fast key)
         self.keyboard_focus(window, true);
+        if self.im_takes_key(window, &raw) {
+            return;
+        }
+        let time = u32::from_ne_bytes([raw[4], raw[5], raw[6], raw[7]]);
+        self.send_key(raw[1].into(), raw[0] & 0x7f == 2, time);
+    }
+
+    fn send_key(&mut self, keycode: u32, pressed: bool, time: u32) {
         let keyboard = self.keyboard.clone();
         keyboard.input::<(), _>(
             self,
@@ -1609,7 +1623,9 @@ impl State {
                     }
                 }
                 x::Event::PresentIdle(pixmap) => self.present_idle(conn, pixmap),
-                x::Event::Key(win, code, pressed, time) => self.key(win, code, pressed, time),
+                x::Event::Key(win, raw) => self.key(win, raw),
+                x::Event::Im(event) => self.im_event(conn, event),
+                x::Event::ImServersChanged => self.im_servers_changed(),
                 // a locked pointer stays where it is, for the client
                 x::Event::Enter(..) | x::Event::Motion(..) | x::Event::Leave(..)
                     if self.pointer_is_locked(conn) => {}
@@ -3175,6 +3191,7 @@ fn main() {
     // one output: the X screen. X decides where windows go, so its
     // position is 0,0 and its size the root window's; 60 Hz is a guess
     // that clients only use for pacing hints.
+    dh.create_global::<State, ZwpTextInputManagerV3, _>(1, ());
     let output_manager = OutputManagerState::new_with_xdg_output::<State>(&dh);
     let output = Output::new(
         "X-0".into(),
@@ -3219,6 +3236,7 @@ fn main() {
         present_serial: 0,
         lock: None,
         idle: idle::Idle::default(),
+        im: im::Im::default(),
         _idle_inhibit: IdleInhibitManagerState::new::<State>(&dh),
         lock_refused: None,
         last_motion: None,
@@ -3279,6 +3297,7 @@ fn main() {
         state.handle_x_events();
         state.update_lock();
         state.update_idle();
+        state.update_im();
         let _ = state.dh.flush_clients();
         state.drop_gone_clients();
         if !state.flush_x() {

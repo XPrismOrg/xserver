@@ -53,6 +53,10 @@
 // "relative DX DY RAWDX RAWDY". Pressing A gives it up, with --hint X,Y
 // asking for the pointer to be there afterwards. --oneshot asks once only.
 // --idle-inhibit keeps the screen on ("inhibiting"), until A is pressed.
+// --text X,Y,W,H uses the input method (zwp_text_input_v3), with the cursor
+// there in the window: "text enter", "text leave", "preedit CURSOR TEXT",
+// "commit TEXT" ("preedit none": nothing is being composed), as they apply
+// with each done. --password says that the field is one.
 // --fractional draws at the scale it is told ("scale N", in 1/120;
 // wp_fractional_scale_v1), --buffer-scale N with buffers N times as large.
 // --checker makes every other pixel of the buffers black.
@@ -66,6 +70,7 @@
 //                    [--security-context APP_ID]
 //                    [--lock | --confine] [--oneshot] [--hint X,Y] [--idle-inhibit]
 //                    [--fractional | --buffer-scale N] [--checker]
+//                    [--text X,Y,W,H [--password]]
 //                    [--dmabuf CARD [--frames N] [--dmabuf-bad]]
 
 use std::fs::File;
@@ -101,6 +106,9 @@ use wayland_protocols::wp::relative_pointer::zv1::client::{
 };
 use wayland_protocols::wp::security_context::v1::client::{
     wp_security_context_manager_v1, wp_security_context_v1,
+};
+use wayland_protocols::wp::text_input::zv3::client::{
+    zwp_text_input_manager_v3, zwp_text_input_v3,
 };
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols::xdg::shell::client::{
@@ -247,6 +255,78 @@ delegate_noop!(App: ignore zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1);
 delegate_noop!(App: ignore zwp_pointer_constraints_v1::ZwpPointerConstraintsV1);
 delegate_noop!(App: ignore zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1);
 
+/// --text, --password
+#[derive(Default)]
+struct Text {
+    cursor: Option<[i32; 4]>,
+    password: bool,
+    manager: Option<zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
+    commits: u32,
+    /// until done: the composed text with its cursor, and the typed text
+    preedit: Option<(String, i32)>,
+    commit: Option<String>,
+    composing: bool,
+}
+
+delegate_noop!(App: ignore zwp_text_input_manager_v3::ZwpTextInputManagerV3);
+
+impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for App {
+    fn event(
+        app: &mut App,
+        input: &zwp_text_input_v3::ZwpTextInputV3,
+        event: zwp_text_input_v3::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        use zwp_text_input_v3::{ContentHint, ContentPurpose, Event};
+        let t = &mut app.text;
+        match event {
+            Event::Enter { .. } => {
+                input.enable();
+                let [x, y, w, h] = t.cursor.unwrap();
+                input.set_cursor_rectangle(x, y, w, h);
+                if t.password {
+                    input.set_content_type(ContentHint::None, ContentPurpose::Password);
+                }
+                input.commit();
+                t.commits += 1;
+                say("text enter".into());
+            }
+            Event::Leave { .. } => {
+                input.disable();
+                input.commit();
+                t.commits += 1;
+                say("text leave".into());
+            }
+            Event::PreeditString {
+                text, cursor_begin, ..
+            } => t.preedit = text.map(|t| (t, cursor_begin)),
+            Event::CommitString { text } => t.commit = text,
+            Event::Done { serial } => {
+                if serial != t.commits {
+                    say(format!("text serial {serial}, not {}", t.commits));
+                }
+                if let Some(text) = t.commit.take() {
+                    say(format!("commit {text}"));
+                }
+                match t.preedit.take() {
+                    Some((text, cursor)) => {
+                        t.composing = true;
+                        say(format!("preedit {cursor} {text}"));
+                    }
+                    None if t.composing => {
+                        t.composing = false;
+                        say("preedit none".into());
+                    }
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// --fractional, --buffer-scale, --checker
 struct Scaling {
     fractional: bool,
@@ -318,6 +398,7 @@ impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for App {
 
 struct App {
     scaling: Scaling,
+    text: Text,
     subcompositor: Option<wl_subcompositor::WlSubcompositor>,
     sub_spec: Option<SubSpec>,
     sub: Option<(wl_surface::WlSurface, wl_subsurface::WlSubsurface)>,
@@ -794,6 +875,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
                 }
                 "wp_fractional_scale_manager_v1" => {
                     app.scaling.manager = Some(registry.bind(name, 1, qh, ()))
+                }
+                "zwp_text_input_manager_v3" => {
+                    app.text.manager = Some(registry.bind(name, 1, qh, ()))
                 }
                 "wp_viewporter" => app.scaling.viewporter = Some(registry.bind(name, 1, qh, ())),
                 "zwp_idle_inhibit_manager_v1" => {
@@ -1637,6 +1721,7 @@ fn main() {
     let mut lock = LockMe::default();
     let mut idle_inhibit = false;
     let mut fractional = false;
+    let mut text = Text::default();
     let mut checker = false;
     let mut buffer_scale = 1;
     let mut maximize = false;
@@ -1659,6 +1744,7 @@ fn main() {
             "--oneshot",
             "--idle-inhibit",
             "--fractional",
+            "--password",
             "--checker",
             "--maximize",
             "--fullscreen",
@@ -1787,6 +1873,14 @@ fn main() {
                 lock.oneshot = true;
                 continue;
             }
+            "--text" => {
+                let v: Vec<i32> = v.split(',').map(|n| n.parse().unwrap()).collect();
+                text.cursor = Some(v.try_into().expect("--text X,Y,W,H"));
+            }
+            "--password" => {
+                text.password = true;
+                continue;
+            }
             "--fractional" => {
                 fractional = true;
                 continue;
@@ -1888,6 +1982,7 @@ fn main() {
         cursor,
         move_me,
         lock,
+        text,
         scaling: Scaling {
             fractional,
             scale: 0,
@@ -1935,6 +2030,11 @@ fn main() {
     }
     if let (Some(manager), Some(seat)) = (&app.primary_manager, &app.seat) {
         app.primary_device = Some(manager.get_device(seat, &qh, ()));
+    }
+    if app.text.cursor.is_some() {
+        let manager = app.text.manager.as_ref();
+        let manager = manager.expect("no zwp_text_input_manager_v3");
+        manager.get_text_input(app.seat.as_ref().unwrap(), &qh, ());
     }
     let surface = compositor.create_surface(&qh, ());
     if fractional {
