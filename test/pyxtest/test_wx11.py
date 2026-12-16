@@ -6,6 +6,7 @@
 # its target directory).
 
 import contextlib
+import fcntl
 import os
 import shutil
 import socket
@@ -19,6 +20,7 @@ import pytest
 from proto import xi, xtest
 from xclient import Extension, RawX11Connection, X11Error
 from ximserver import OVER_THE_SPOT, PRESS_MASK, RELEASE_MASK, SPACE, XimServer
+from xserver import XServerProcess
 
 TARGET = Path(os.environ.get("WX11_DIR", Path(__file__).parents[2] / "wx11" / "target" / "debug"))
 WX11, CLIENT = TARGET / "wx11", TARGET / "wx11-test-client"
@@ -2377,6 +2379,147 @@ class RawWayland:
         """(object, code) of the protocol error, or None"""
         obj, opcode, body = self.sync()[-1]
         return struct.unpack_from("=II", body) if (obj, opcode) == (1, 0) else None
+
+
+def _dumb_buffer(w, h):
+    """a DRM dumb buffer of CARD: its dma-buf and stride"""
+    card = os.open(CARD, os.O_RDWR | os.O_CLOEXEC)
+    try:
+        # struct drm_mode_create_dumb; DRM_IOCTL_MODE_CREATE_DUMB
+        dumb = bytearray(struct.pack("=IIIIIIQ", h, w, 32, 0, 0, 0, 0))
+        fcntl.ioctl(card, 0xC02064B2, dumb)
+        handle, stride = struct.unpack_from("=II", dumb, 16)
+        # struct drm_prime_handle; DRM_IOCTL_PRIME_HANDLE_TO_FD
+        prime = bytearray(struct.pack("=IIi", handle, os.O_CLOEXEC | os.O_RDWR, -1))
+        fcntl.ioctl(card, 0xC00C642D, prime)
+        return struct.unpack_from("=i", prime, 8)[0], stride
+    finally:
+        os.close(card)
+
+
+@pytest.mark.skipif(RENDER_NODE is None, reason="no render node with a card node")
+class TestDmabufCommits:
+    """What the test client does not do with dma-bufs."""
+
+    XR24, AR24 = 0x34325258, 0x34325241
+
+    @pytest.fixture
+    def xserver_args(self):
+        return ["-glamor", "-dri", RENDER_NODE]
+
+    def _buffer(self, raw, w, h, fourcc):
+        if "zwp_linux_dmabuf_v1" not in raw.globals:
+            pytest.skip("the X server has no DRI3 1.2 and Present 1.2 on " + RENDER_NODE)
+        dmabuf, params, buffer = raw.bind("zwp_linux_dmabuf_v1", 3), raw.new(), raw.new()
+        fd, stride = _dumb_buffer(w, h)
+        raw.send(dmabuf, 1, params)
+        raw.send(params, 1, 0, 0, stride, 0, 0, fds=[fd])           # add: linear
+        os.close(fd)
+        raw.send(params, 3, buffer, w, h, fourcc, 0)                # create_immed
+        if raw.error():
+            pytest.skip("the X server takes no linear buffers on " + RENDER_NODE)
+        return buffer
+
+    def _shm_buffer(self, raw, w, h):
+        shm, pool, buffer = raw.bind("wl_shm"), raw.new(), raw.new()
+        with tempfile.TemporaryFile() as f:
+            f.truncate(w * h * 4)
+            raw.send(shm, 0, pool, w * h * 4, fds=[f.fileno()])
+        raw.send(pool, 0, buffer, 0, w, h, w * 4, 1)
+        return buffer
+
+    def _show(self, raw, buffer, title):
+        """a toplevel with buffer; its wl_surface"""
+        compositor, wm = raw.bind("wl_compositor"), raw.bind("xdg_wm_base")
+        surface, xdg, top = raw.new(), raw.new(), raw.new()
+        raw.send(compositor, 0, surface)
+        raw.send(wm, 2, xdg, surface)
+        raw.send(xdg, 1, top)
+        raw.send(top, 2, title)
+        raw.send(surface, 6)
+        for obj, opcode, body in raw.sync():
+            if (obj, opcode) == (xdg, 0):
+                raw.send(xdg, 4, struct.unpack("=I", body)[0])      # ack_configure
+        raw.send(surface, 1, buffer, 0, 0)
+        raw.send(surface, 6)
+        return surface
+
+    def _releases(self, raw, buffer, seconds=0.5):
+        n, end = 0, time.monotonic() + seconds
+        while time.monotonic() < end:
+            n += sum(e[:2] == (buffer, 0) for e in raw.sync())
+            time.sleep(0.05)
+        return n
+
+    def test_commit_without_a_buffer(self, xserver, wx11):
+        """showed the last one again, which the client had back already"""
+        raw = RawWayland(wx11)
+        buffer = self._buffer(raw, 64, 48, self.XR24)
+        surface = self._show(raw, buffer, "still")
+        assert self._releases(raw, buffer) == 1
+        for _ in range(5):
+            raw.send(surface, 6)
+            raw.sync()
+        assert self._releases(raw, buffer) == 0
+        # the same buffer attached again is a new frame
+        raw.send(surface, 1, buffer, 0, 0)
+        raw.send(surface, 6)
+        assert self._releases(raw, buffer) == 1
+        conn = RawX11Connection(xserver.display_num)
+        assert _geometry(conn, _window_named(conn, "still")) == (64, 48)
+
+    def test_cursor(self, xserver, wx11):
+        """was not shown, and its buffer never came back"""
+        raw = RawWayland(wx11)
+        cursor = self._buffer(raw, 64, 64, self.AR24)
+        seat, pointer = raw.bind("wl_seat"), raw.new()
+        raw.send(seat, 0, pointer)
+        self._show(raw, self._shm_buffer(raw, 64, 48), "pointed at")
+        raw.sync()
+        conn = RawX11Connection(xserver.display_num)
+        assert _window_named(conn, "pointed at")
+        inp = Input(xserver)            # kept: closed at once, the motion can be lost
+        inp.fake(MOTION_NOTIFY, x=10, y=10)
+        entered, end = [], time.monotonic() + 5
+        while not entered and time.monotonic() < end:
+            entered = [e[2] for e in raw.sync() if e[:2] == (pointer, 0)]
+        assert entered, "no wl_pointer.enter"
+        compositor, surface = raw.bind("wl_compositor"), raw.new()
+        raw.send(compositor, 0, surface)
+        raw.send(pointer, 0, struct.unpack_from("=I", entered[0])[0], surface, 2, 3)
+        raw.send(surface, 1, cursor, 0, 0)
+        raw.send(surface, 6)
+        assert self._releases(raw, cursor) == 1
+        ext = conn.query_extension("XFIXES")
+        _reply(conn, conn.send_request(struct.pack("<BBHII", ext.opcode, 0, 3, 5, 0)))
+        r = _reply(conn, conn.send_request(struct.pack("<BBH", ext.opcode, X_GET_CURSOR_IMAGE, 1)))
+        assert struct.unpack_from("<HHHH", r.data, 12) == (64, 64, 2, 3)
+
+    def test_alpha_on_a_sandbox_display_without_dri3(self, xserver, tmp_path):
+        """read back and copied, it lost its transparency"""
+        runtime = tempfile.mkdtemp(prefix="wx11-")
+        env = dict(os.environ, DISPLAY=f":{xserver.display_num}", XDG_RUNTIME_DIR=runtime)
+        env.pop("WAYLAND_DISPLAY", None)
+        plain, procs = XServerProcess(server_type="xvfb", asan=xserver.asan), []
+        plain.start()
+        try:
+            procs.append(Proc([str(WX11), "--sandbox-display", f":{plain.display_num}"], env))
+            line = procs[0].line()
+            assert line and line.startswith("WAYLAND_DISPLAY="), (line, procs[0].stderr())
+            env["WAYLAND_DISPLAY"] = line.split("=", 1)[1]
+            c = Proc([str(CLIENT), "--title", "glass", "--security-context", "org.example.Boxed",
+                      "--alpha", "--color", "80800000", "--dmabuf", CARD], env)
+            procs.append(c)
+            c.wait_for("drawn 64 48")
+            conn = RawX11Connection(plain.display_num)
+            win = _window_named(conn, "glass")
+            assert _depth(conn, win) == 32
+            assert _argb(conn, win, 5, 5) == 0x80800000
+        finally:
+            for p in reversed(procs):
+                p.stop()
+            plain.stop()
+            shutil.rmtree(runtime, ignore_errors=True)
 
 
 class TestHostileClient:
