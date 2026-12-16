@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::os::fd::{AsFd, OwnedFd};
 
 use x11rb::connection::{Connection, RequestConnection};
+use x11rb::protocol::screensaver::ConnectionExt as _;
 use x11rb::protocol::xfixes::{ConnectionExt as _, SelectionEventMask};
 use x11rb::protocol::xinput::{self, ConnectionExt as _, XIEventMask};
 use x11rb::protocol::xproto::{
@@ -1088,6 +1089,12 @@ impl XSide {
                 .conn
                 .xinput_xi_ungrab_device(x11rb::CURRENT_TIME, device);
         }
+    }
+
+    /// keep the screen on (or no longer); the server counts these, and
+    /// forgets them with the connection
+    pub fn suspend_screen_saver(&self, suspend: bool) {
+        let _ = self.conn.screensaver_suspend(suspend.into());
     }
 
     pub fn warp_pointer(&self, win: u32, x: i32, y: i32) {

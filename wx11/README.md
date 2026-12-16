@@ -88,6 +88,10 @@ wx11 --sandbox-per-app --sandbox-grant clipboard.read
   keyboard focus and end when it loses it, so a window manager's shortcuts
   always get you out. Confining is to the whole window, also if the client
   names a smaller region
+- idle inhibit, for video players (`zwp_idle_inhibit_manager_v1`): the
+  client's X connection holds off the X server's screen saver and DPMS
+  while its window is there. Desktops that blank or lock the screen by a
+  timer of their own have to respect that
 - popups (menus, tooltips) as override-redirect windows placed by their
   positioner; a grabbing popup gets the keyboard and an X pointer grab,
   and a click outside it closes it; popups are kept on the screen as far
