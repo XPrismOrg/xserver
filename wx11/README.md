@@ -95,6 +95,15 @@ wx11 --sandbox-per-app --sandbox-grant clipboard.read
   window's own pixels and stay sharp; others draw at the next whole scale
   (or at 1) and WX11 resizes their picture. There is one scale for the
   whole X screen, as X has one `Xft.dpi`
+- input methods, for Chinese, Japanese, Korean and whatever else takes more
+  than a key for each character (`zwp_text_input_v3`): WX11 speaks XIM, the
+  X input method protocol, with fcitx5, ibus and others. While a text field
+  is active, the client's keys go to the input method over the client's own
+  X connection; composed text is shown by the client if the input method
+  offers that (on-the-spot), and the candidates appear below the cursor.
+  Password fields do not use it. `XMODIFIERS=@im=NAME` chooses one, else it
+  is the one that runs. In an XPrism namespace an application only has an
+  input method that runs in the same one
 - idle inhibit, for video players (`zwp_idle_inhibit_manager_v1`): the
   client's X connection holds off the X server's screen saver and DPMS
   while its window is there. Desktops that blank or lock the screen by a

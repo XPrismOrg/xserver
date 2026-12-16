@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pyxtest"))
 from xclient import RawX11Connection  # noqa: E402
+from ximserver import XimServer  # noqa: E402
 
 PROTOCOLS = ("xdg-shell", "linux-dmabuf-v1", "linux-dmabuf-unstable-v1", "primary-selection-unstable-v1",
              "xdg-output-unstable-v1", "security-context-v1", "pointer-constraints-unstable-v1",
@@ -380,6 +381,41 @@ class XSide:
                  "MULTIPLE", "TIMESTAMP", "INCR", "UTF8_STRING", "text/plain", "WM_STATE")
         self.atoms = [1, 4, 31, 6] + [self.conn.intern_atom(n) for n in names]      # PRIMARY ATOM STRING..
         self.own = self.conn.create_window()
+        # an input method (zwp_text_input_v3); half of them go mad
+        self.im = XimServer(display, sync=rng.choice((0, 1, 3)), styles=(rng.choice((0x402, 0x404, 0x408)),))
+        if rng.random() < 0.5:
+            self.im.mangle = self.mangle
+
+    def mangle(self, message):
+        rng, data = self.rng, bytearray(message)
+        if rng.random() < 0.15:
+            for _ in range(rng.randrange(1, 4)):
+                data[rng.randrange(len(data))] = rng.choice((0, 1, 2, 0x1B, 0x7F, 0xFF, rng.randrange(256)))
+        if rng.random() < 0.03:
+            del data[rng.randrange(4, len(data) + 1):]
+        return bytes(data)
+
+    def input_method(self):
+        """answer what was sent to it, and say something unasked"""
+        rng, im = self.rng, self.im
+        for _ in range(50):
+            if not im.waiting and not select.select([im.c.sock], [], [], 0)[0]:
+                break
+            im.poll(0)
+        im.heard.clear()
+        if im.clients and rng.random() < 0.3:
+            win, ic = rng.choice(im.clients), rng.randrange(0, 4)
+            what, text = rng.randrange(5), rng.choice((b"", b"abc", b"\x1b%G\xc5\xbc\x1b%@", b"x" * 5000, b"\0"))
+            if what == 0:
+                im.commit(win, ic, text)
+            elif what == 1:
+                im.preedit(win, ic, text, rng.randrange(-2, 9), rng.randrange(-2, 9), rng.randrange(-2, 9))
+            elif what == 2:
+                event = struct.pack("<BBH6IhhhhHBx", rng.choice((2, 3, 0, 33)), rng.randrange(256), 0, 1,
+                                    self.conn.root_window, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)
+                im.send(win, 60, (struct.pack("<HHHH", 1, ic, 1, 0) + event)[:40])
+            else:
+                im.send(win, rng.randrange(90), rng.randbytes(rng.randrange(0, 40)))
 
     def _extension(self, name):
         body = struct.pack("<Hxx", len(name)) + name + b"\0" * (-len(name) % 4)
@@ -413,6 +449,7 @@ class XSide:
         rng, send = self.rng, self.conn.send_request
         win = rng.choice(self.windows() or [self.own])
         what = rng.randrange(8)
+        self.input_method()
         if rng.random() < 0.03:                         # the desktop's scale: RESOURCE_MANAGER
             text = b"Xft.dpi: %s\n" % rng.choice((b"96", b"120", b"144", b"192", b"1000", b"-1", b"nan", b"x"))
             body = text + b"\0" * (-len(text) % 4)
@@ -561,6 +598,7 @@ def batch(session, schema, seed, requests):
         for c in clients:
             c.sock.close()
         x.conn.close()
+        x.im.c.close()
     return session.problem(), sent, errors
 
 
