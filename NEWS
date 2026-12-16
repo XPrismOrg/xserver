@@ -1,3 +1,11 @@
+### xprism-xserver 26.12.05.01
+
+wx11: a commit without a new buffer no longer shows a GPU buffer again that the client already had back: flicker and tearing
+wx11: cursors drawn by the GPU (dma-bufs) are shown, and their buffers come back
+wx11: translucent GPU windows stay translucent on a sandbox display without DRI3 (since 26.12.05)
+wx11: a window's title is set on the connection that makes the window
+mi: wide horizontal and vertical lines that begin beyond the 16-bit coordinates no longer vanish
+
 ### xprism-xserver 26.12.05
 
 security: wide dashed lines could crash the server, hang it or use up the memory; the widest ones are up to a hundred times faster
