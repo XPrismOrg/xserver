@@ -63,7 +63,7 @@ class AsanError:
         errors: list[AsanError] = []
 
         # Pattern for the ERROR line
-        error_re = re.compile(r"==\d+==ERROR: AddressSanitizer: ([\w-]+)(.*)")
+        error_re = re.compile(r"==\d+==ERROR: (?:Address|Leak)Sanitizer: ([\w-]+)(.*)")
         # Pattern for stack frames:
         #   #0 0x... in function_name file.c:123:45
         #   #0 0x... in function_name (module+0xoffset)

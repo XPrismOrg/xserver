@@ -280,12 +280,10 @@ def _start_server(request, server_type, extra_args=None, log_file=None):
 
     yield server
 
-    # Check if the server was killed by ASAN before we stop it
-    asan_errors = []
-    if use_asan and not server.is_alive:
-        asan_errors = server.get_asan_errors()
-
     valgrind_errors = server.stop()
+
+    # After the stop: shutting down can fail too, and leaks are reported last
+    asan_errors = server.get_asan_errors() if use_asan else []
 
     if use_valgrind and server.valgrind_xml_path is not None:
         _persist_valgrind_report(

@@ -455,7 +455,7 @@ fake_seatd_send(int fd, uint16_t opcode, const void *body, uint16_t size)
         assert(write(fd, body, size) == size);
 }
 
-static void
+static _Noreturn void
 fake_seatd(int listener)
 {
     uint16_t header[2];

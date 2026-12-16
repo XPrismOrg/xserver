@@ -40,6 +40,7 @@ int get_display_pixel(xcb_connection_t* c, xcb_drawable_t win)
 	}
 
 	pixel = xcb_image_get_pixel(image, WIDTH/2, HEIGHT/2);
+	xcb_image_destroy(image);
 
 	return pixel;
 }
