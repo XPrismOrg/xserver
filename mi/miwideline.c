@@ -796,10 +796,17 @@ miFillRectPolyHelper(DrawablePtr pDrawable,
     xRectangle rect;
 
     if (!spanData) {
+        /* lines reach beyond 16-bit positions, drawables do not */
+        int x2 = min(x + w, MAXSHORT), y2 = min(y + h, MAXSHORT);
+
+        x = max(x, MINSHORT);
+        y = max(y, MINSHORT);
+        if (x >= x2 || y >= y2)
+            return;
         rect.x = x;
         rect.y = y;
-        rect.width = w;
-        rect.height = h;
+        rect.width = x2 - x;
+        rect.height = y2 - y;
         oldPixel.val = pGC->fgPixel;
         if (pixel != oldPixel.val) {
             tmpPixel.val = (XID) pixel;
@@ -830,10 +837,10 @@ miFillRectPolyHelper(DrawablePtr pDrawable,
         pwidth = spanRec.widths;
 
         while (h--) {
-            ppt->x = x;
-            ppt->y = y;
-            ppt++;
-            *pwidth++ = w;
+            if (miPutSpan(&clip, ppt, pwidth, x, y, w)) {
+                ppt++;
+                pwidth++;
+            }
             y++;
         }
         spanRec.count = ppt - spanRec.points;
