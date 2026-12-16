@@ -81,6 +81,13 @@ wx11 --sandbox-per-app --sandbox-grant clipboard.read
   touch-to-click emulation. The XPrism touchscreen path has been verified
   on physical hardware. WX11's Xorg tests cover multitouch, pointer
   emulation and touchscreen reconnects
+- pointer lock and confinement with relative motion, for games
+  (`zwp_pointer_constraints_v1`, `zwp_relative_pointer_v1`). A lock is an
+  XInput 2 grab on the client's own connection: the X server sends the raw
+  mouse motion to the grab's owner only. Both need the window to have the
+  keyboard focus and end when it loses it, so a window manager's shortcuts
+  always get you out. Confining is to the whole window, also if the client
+  names a smaller region
 - popups (menus, tooltips) as override-redirect windows placed by their
   positioner; a grabbing popup gets the keyboard and an X pointer grab,
   and a click outside it closes it; popups are kept on the screen as far

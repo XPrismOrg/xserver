@@ -48,6 +48,10 @@
 // released buffers (at most two are made: a frame waits for one to come
 // back). --dmabuf-bad gives the buffers a wrong stride. "dmabuf modifier
 // M" says the modifier used: linear (0) if offered, else the implicit one.
+// --lock locks the pointer to the window, --confine keeps it inside:
+// "locked", "unlocked", "confined", "unconfined", and how the mouse moves,
+// "relative DX DY RAWDX RAWDY". Pressing A gives it up, with --hint X,Y
+// asking for the pointer to be there afterwards. --oneshot asks once only.
 //
 //   wx11-test-client [--title T] [--app-id ID] [--color RRGGBB] [--size WxH]
 //                    [--popup WxH+X+Y [--popup-color RRGGBB] [--grab] [--popup-slide]]
@@ -55,6 +59,7 @@
 //                    [--paste [--paste-late MS]] [--drop] [--drag TEXT] [--mime TYPE]
 //                    [--primary] [--alpha] [--cursor RRGGBB] [--move] [--maximize] [--fullscreen] [--minimize]
 //                    [--security-context APP_ID]
+//                    [--lock | --confine] [--oneshot] [--hint X,Y]
 //                    [--dmabuf CARD [--frames N] [--dmabuf-bad]]
 
 use std::fs::File;
@@ -72,9 +77,15 @@ use wayland_client::{
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
     zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1,
 };
+use wayland_protocols::wp::pointer_constraints::zv1::client::{
+    zwp_confined_pointer_v1, zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
+};
 use wayland_protocols::wp::primary_selection::zv1::client::{
     zwp_primary_selection_device_manager_v1, zwp_primary_selection_device_v1,
     zwp_primary_selection_offer_v1, zwp_primary_selection_source_v1,
+};
+use wayland_protocols::wp::relative_pointer::zv1::client::{
+    zwp_relative_pointer_manager_v1, zwp_relative_pointer_v1,
 };
 use wayland_protocols::wp::security_context::v1::client::{
     wp_security_context_manager_v1, wp_security_context_v1,
@@ -103,6 +114,120 @@ struct SubSpec {
     recolor: Option<u32>,
     input_none: bool,
 }
+
+/// --lock, --confine, --oneshot, --hint
+#[derive(Default)]
+struct LockMe {
+    lock: bool,
+    confine: bool,
+    oneshot: bool,
+    hint: Option<(f64, f64)>,
+    constraints: Option<zwp_pointer_constraints_v1::ZwpPointerConstraintsV1>,
+    relative: Option<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1>,
+    locked: Option<zwp_locked_pointer_v1::ZwpLockedPointerV1>,
+    confined: Option<zwp_confined_pointer_v1::ZwpConfinedPointerV1>,
+}
+
+impl LockMe {
+    fn start(
+        &mut self,
+        pointer: &wl_pointer::WlPointer,
+        surface: &wl_surface::WlSurface,
+        qh: &QueueHandle<App>,
+    ) {
+        if !(self.lock || self.confine) || self.locked.is_some() || self.confined.is_some() {
+            return;
+        }
+        let (Some(constraints), Some(relative)) = (&self.constraints, &self.relative) else {
+            return say("no pointer constraints".into());
+        };
+        relative.get_relative_pointer(pointer, qh, ());
+        let lifetime = if self.oneshot {
+            zwp_pointer_constraints_v1::Lifetime::Oneshot
+        } else {
+            zwp_pointer_constraints_v1::Lifetime::Persistent
+        };
+        if self.lock {
+            let l = constraints.lock_pointer(surface, pointer, None, lifetime, qh, ());
+            self.locked = Some(l);
+        } else {
+            let c = constraints.confine_pointer(surface, pointer, None, lifetime, qh, ());
+            self.confined = Some(c);
+        }
+    }
+
+    fn stop(&mut self, surface: Option<&wl_surface::WlSurface>) {
+        if let (Some(l), Some((x, y)), Some(surface)) = (&self.locked, self.hint, surface) {
+            l.set_cursor_position_hint(x, y);
+            surface.commit();
+        }
+        if let Some(l) = &self.locked {
+            l.destroy();
+        }
+        if let Some(c) = &self.confined {
+            c.destroy();
+        }
+    }
+}
+
+impl Dispatch<zwp_locked_pointer_v1::ZwpLockedPointerV1, ()> for App {
+    fn event(
+        _: &mut App,
+        _: &zwp_locked_pointer_v1::ZwpLockedPointerV1,
+        event: zwp_locked_pointer_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        match event {
+            zwp_locked_pointer_v1::Event::Locked => say("locked".into()),
+            zwp_locked_pointer_v1::Event::Unlocked => say("unlocked".into()),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwp_confined_pointer_v1::ZwpConfinedPointerV1, ()> for App {
+    fn event(
+        _: &mut App,
+        _: &zwp_confined_pointer_v1::ZwpConfinedPointerV1,
+        event: zwp_confined_pointer_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        match event {
+            zwp_confined_pointer_v1::Event::Confined => say("confined".into()),
+            zwp_confined_pointer_v1::Event::Unconfined => say("unconfined".into()),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for App {
+    fn event(
+        _: &mut App,
+        _: &zwp_relative_pointer_v1::ZwpRelativePointerV1,
+        event: zwp_relative_pointer_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        if let zwp_relative_pointer_v1::Event::RelativeMotion {
+            dx,
+            dy,
+            dx_unaccel,
+            dy_unaccel,
+            ..
+        } = event
+        {
+            say(format!("relative {dx} {dy} {dx_unaccel} {dy_unaccel}"));
+        }
+    }
+}
+
+delegate_noop!(App: ignore zwp_pointer_constraints_v1::ZwpPointerConstraintsV1);
+delegate_noop!(App: ignore zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1);
 
 struct App {
     subcompositor: Option<wl_subcompositor::WlSubcompositor>,
@@ -144,6 +269,7 @@ struct App {
     cursor: Option<u32>,
     /// --move: drag the window by its surface
     move_me: bool,
+    lock: LockMe,
     toplevel: Option<xdg_toplevel::XdgToplevel>,
     primary_manager:
         Option<zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1>,
@@ -574,6 +700,12 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
                 "wl_shm" => app.shm = Some(registry.bind(name, 1, qh, ())),
                 "wl_subcompositor" => app.subcompositor = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => app.wm_base = Some(registry.bind(name, 1, qh, ())),
+                "zwp_pointer_constraints_v1" => {
+                    app.lock.constraints = Some(registry.bind(name, 1, qh, ()))
+                }
+                "zwp_relative_pointer_manager_v1" => {
+                    app.lock.relative = Some(registry.bind(name, 1, qh, ()))
+                }
                 "wl_seat" => app.seat = Some(registry.bind(name, 5, qh, ())),
                 "wl_output" => {
                     let _: wl_output::WlOutput = registry.bind(name, 2, qh, ());
@@ -872,7 +1004,10 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for App {
             }
             wl_keyboard::Event::Leave { .. } => say("keyboard leave".into()),
             wl_keyboard::Event::Key { key, state, .. } => {
-                say(format!("key {key} {}", pressed(state)))
+                say(format!("key {key} {}", pressed(state)));
+                if key == 30 {
+                    app.lock.stop(app.surface.as_ref());
+                }
             }
             wl_keyboard::Event::Modifiers { mods_depressed, .. } => {
                 say(format!("modifiers {mods_depressed}"))
@@ -899,6 +1034,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                 surface_y,
             } => {
                 app.set_cursor(pointer, serial, qh);
+                app.lock.start(pointer, &surface, qh);
                 let what = if app.is_popup(&surface) {
                     " popup"
                 } else if app.is_sub(&surface) {
@@ -1391,6 +1527,7 @@ fn main() {
     let mut primary = false;
     let mut cursor = None;
     let mut move_me = false;
+    let mut lock = LockMe::default();
     let mut maximize = false;
     let mut fullscreen = false;
     let mut minimize = false;
@@ -1406,6 +1543,9 @@ fn main() {
             "--popup-slide",
             "--paste",
             "--move",
+            "--lock",
+            "--confine",
+            "--oneshot",
             "--maximize",
             "--fullscreen",
             "--minimize",
@@ -1521,6 +1661,22 @@ fn main() {
                 move_me = true;
                 continue;
             }
+            "--lock" => {
+                lock.lock = true;
+                continue;
+            }
+            "--confine" => {
+                lock.confine = true;
+                continue;
+            }
+            "--oneshot" => {
+                lock.oneshot = true;
+                continue;
+            }
+            "--hint" => {
+                let (x, y) = v.split_once(',').expect("--hint X,Y");
+                lock.hint = Some((x.parse().expect("X"), y.parse().expect("Y")));
+            }
             "--maximize" => {
                 maximize = true;
                 continue;
@@ -1604,6 +1760,7 @@ fn main() {
         primary,
         cursor,
         move_me,
+        lock,
         toplevel: None,
         primary_manager: None,
         primary_device: None,
