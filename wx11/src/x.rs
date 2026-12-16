@@ -1120,6 +1120,11 @@ impl XSide {
         }
     }
 
+    /// until the X server has done all that was asked
+    pub fn wait(&self) {
+        let _ = self.conn.sync();
+    }
+
     /// keep the screen on (or no longer); the server counts these, and
     /// forgets them with the connection
     pub fn suspend_screen_saver(&self, suspend: bool) {

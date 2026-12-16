@@ -185,6 +185,8 @@ impl State {
         } else {
             lock.conn.ungrab_pointer();
         }
+        // the client hears of it when it is so
+        lock.conn.wait();
         if lock.surface.is_alive() {
             with_pointer_constraint(&lock.surface, &self.pointer, |constraint| {
                 if let Some(c) = constraint.filter(|c| c.is_active()) {
