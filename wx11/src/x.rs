@@ -79,6 +79,8 @@ pub enum Event {
     DndTargetFinished(u32, bool),
     /// the window manager changed _NET_WM_STATE: maximized, fullscreen
     State(u32, bool, bool),
+    /// the X resources (RESOURCE_MANAGER on the root window) changed
+    ResourcesChanged,
     /// the X server is done with a presented pixmap (PresentIdleNotify)
     PresentIdle(u32),
 }
@@ -358,6 +360,11 @@ impl XSide {
             }
         }
         let gpu = Self::has_dri3_present(&conn);
+        if watch_clipboard {
+            // WX11's own connection: the desktop's scale (Xft.dpi)
+            let mask = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
+            conn.change_window_attributes(root, &mask)?;
+        }
         let touch = conn
             .xinput_xi_query_version(2, 2)
             .ok()
@@ -982,6 +989,28 @@ impl XSide {
             screen.width_in_pixels as i32,
             screen.height_in_pixels as i32,
         )
+    }
+
+    /// Xft.dpi in the X resources: how large the desktop wants text
+    pub fn xft_dpi(&self) -> Option<f64> {
+        let reply = self
+            .conn
+            .get_property(
+                false,
+                self.root,
+                AtomEnum::RESOURCE_MANAGER,
+                AtomEnum::STRING,
+                0,
+                1 << 16,
+            )
+            .ok()?
+            .reply()
+            .ok()?;
+        String::from_utf8_lossy(&reply.value)
+            .lines()
+            .filter_map(|l| l.split_once(':'))
+            .find(|(name, _)| name.trim() == "Xft.dpi")
+            .and_then(|(_, dpi)| dpi.trim().parse().ok())
     }
 
     /// the screen's size in millimetres, as the X server reports it
@@ -1731,6 +1760,11 @@ impl XSide {
                             out.push(Event::ClipboardData(which, target, None));
                         }
                     }
+                }
+                XEvent::PropertyNotify(p)
+                    if p.window == self.root && p.atom == u32::from(AtomEnum::RESOURCE_MANAGER) =>
+                {
+                    out.push(Event::ResourcesChanged)
                 }
                 // an X client took a chunk of an INCR answer
                 XEvent::PropertyNotify(p) if p.state == Property::DELETE => {

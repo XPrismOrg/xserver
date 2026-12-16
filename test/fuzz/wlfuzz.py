@@ -413,7 +413,12 @@ class XSide:
         rng, send = self.rng, self.conn.send_request
         win = rng.choice(self.windows() or [self.own])
         what = rng.randrange(8)
-        if what <= 2:
+        if rng.random() < 0.03:                         # the desktop's scale: RESOURCE_MANAGER
+            text = b"Xft.dpi: %s\n" % rng.choice((b"96", b"120", b"144", b"192", b"1000", b"-1", b"nan", b"x"))
+            body = text + b"\0" * (-len(text) % 4)
+            send(struct.pack("<BBHIIIBxxxI", 18, 0, 6 + len(body) // 4, self.conn.root_window, 23, 31, 8,
+                             len(text)) + body)
+        elif what <= 2:
             if what == 0:
                 send(struct.pack("<BxHIIhhHHhh", 41, 6, 0, win, 0, 0, 0, 0,
                                  rng.randrange(-5, 150), rng.randrange(-5, 150)))       # WarpPointer

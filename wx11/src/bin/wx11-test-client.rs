@@ -53,6 +53,10 @@
 // "relative DX DY RAWDX RAWDY". Pressing A gives it up, with --hint X,Y
 // asking for the pointer to be there afterwards. --oneshot asks once only.
 // --idle-inhibit keeps the screen on ("inhibiting"), until A is pressed.
+// --fractional draws at the scale it is told ("scale N", in 1/120;
+// wp_fractional_scale_v1), --buffer-scale N with buffers N times as large.
+// --checker makes every other pixel of the buffers black.
+// "output scale N" is the wl_output's.
 //
 //   wx11-test-client [--title T] [--app-id ID] [--color RRGGBB] [--size WxH]
 //                    [--popup WxH+X+Y [--popup-color RRGGBB] [--grab] [--popup-slide]]
@@ -61,6 +65,7 @@
 //                    [--primary] [--alpha] [--cursor RRGGBB] [--move] [--maximize] [--fullscreen] [--minimize]
 //                    [--security-context APP_ID]
 //                    [--lock | --confine] [--oneshot] [--hint X,Y] [--idle-inhibit]
+//                    [--fractional | --buffer-scale N] [--checker]
 //                    [--dmabuf CARD [--frames N] [--dmabuf-bad]]
 
 use std::fs::File;
@@ -74,6 +79,9 @@ use wayland_client::protocol::{
 };
 use wayland_client::{
     delegate_noop, event_created_child, Connection, Dispatch, QueueHandle, WEnum,
+};
+use wayland_protocols::wp::fractional_scale::v1::client::{
+    wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
 };
 use wayland_protocols::wp::idle_inhibit::zv1::client::{
     zwp_idle_inhibit_manager_v1, zwp_idle_inhibitor_v1,
@@ -94,6 +102,7 @@ use wayland_protocols::wp::relative_pointer::zv1::client::{
 use wayland_protocols::wp::security_context::v1::client::{
     wp_security_context_manager_v1, wp_security_context_v1,
 };
+use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols::xdg::shell::client::{
     xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
 };
@@ -230,12 +239,85 @@ impl Dispatch<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for App {
     }
 }
 
+delegate_noop!(App: ignore wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
+delegate_noop!(App: ignore wp_viewporter::WpViewporter);
+delegate_noop!(App: ignore wp_viewport::WpViewport);
 delegate_noop!(App: ignore zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1);
 delegate_noop!(App: ignore zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1);
 delegate_noop!(App: ignore zwp_pointer_constraints_v1::ZwpPointerConstraintsV1);
 delegate_noop!(App: ignore zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1);
 
+/// --fractional, --buffer-scale, --checker
+struct Scaling {
+    fractional: bool,
+    /// in 1/120
+    scale: i32,
+    buffer_scale: i32,
+    checker: bool,
+    manager: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
+    viewporter: Option<wp_viewporter::WpViewporter>,
+    viewports: Vec<(wl_surface::WlSurface, wp_viewport::WpViewport)>,
+}
+
+impl Scaling {
+    /// the buffer size for a surface of w x h, which is told about it
+    fn buffer(
+        &mut self,
+        surface: &wl_surface::WlSurface,
+        (w, h): (i32, i32),
+        qh: &QueueHandle<App>,
+    ) -> (i32, i32) {
+        if !self.fractional {
+            let n = self.buffer_scale;
+            if n > 1 {
+                surface.set_buffer_scale(n);
+            }
+            return (w * n, h * n);
+        }
+        if !self.viewports.iter().any(|(s, _)| s == surface) {
+            let v = self.viewporter.as_ref().expect("no wp_viewporter");
+            let v = v.get_viewport(surface, qh, ());
+            self.viewports.push((surface.clone(), v));
+        }
+        let (_, v) = self.viewports.iter().find(|(s, _)| s == surface).unwrap();
+        v.set_destination(w, h);
+        let px = |v: i32| (v * self.scale + 60) / 120;
+        (px(w), px(h))
+    }
+
+    fn pixels(&self, (w, h): (i32, i32), color: u32) -> Vec<u8> {
+        (0..w * h)
+            .map(|i| match self.checker && (i % w + i / w) % 2 == 1 {
+                true => color & 0xff00_0000,
+                false => color,
+            })
+            .flat_map(u32::to_le_bytes)
+            .collect()
+    }
+}
+
+impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for App {
+    fn event(
+        app: &mut App,
+        _: &wp_fractional_scale_v1::WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<App>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            say(format!("scale {scale}"));
+            let first = app.scaling.scale == 0;
+            app.scaling.scale = scale as i32;
+            if !first {
+                app.draw(qh);
+            }
+        }
+    }
+}
+
 struct App {
+    scaling: Scaling,
     subcompositor: Option<wl_subcompositor::WlSubcompositor>,
     sub_spec: Option<SubSpec>,
     sub: Option<(wl_surface::WlSurface, wl_subsurface::WlSubsurface)>,
@@ -490,7 +572,8 @@ impl App {
                 region.destroy();
             }
             // synchronized: shown with the parent's next commit
-            self.fill(&child, spec.size, spec.color, qh);
+            let (size, color) = (spec.size, spec.color);
+            self.fill(&child, size, color, qh);
             child.commit();
             self.sub = Some((child, sub));
         }
@@ -499,19 +582,17 @@ impl App {
 
     /// attach a buffer of color to surface (no commit)
     fn fill(
-        &self,
+        &mut self,
         surface: &wl_surface::WlSurface,
-        (w, h): (i32, i32),
+        size: (i32, i32),
         color: u32,
         qh: &QueueHandle<App>,
     ) {
+        let (w, h) = self.scaling.buffer(surface, size, qh);
         let stride = w * 4;
         let len = (stride * h) as usize;
         let file = shm_file(len);
-        let mut data = Vec::with_capacity(len);
-        for _ in 0..(w * h) {
-            data.extend_from_slice(&color.to_le_bytes());
-        }
+        let data = self.scaling.pixels((w, h), color);
         (&file).write_all(&data).expect("shm write");
         let pool = self
             .shm
@@ -615,14 +696,13 @@ impl App {
             self.paint_dmabuf((w, h), color, qh);
             return;
         }
+        let shown = (w, h);
+        let (w, h) = self.scaling.buffer(surface, shown, qh);
         let stride = w * 4;
         let len = (stride * h) as usize;
         let file = shm_file(len);
         {
-            let mut data = Vec::with_capacity(len);
-            for _ in 0..(w * h) {
-                data.extend_from_slice(&color.to_le_bytes());
-            }
+            let data = self.scaling.pixels((w, h), color);
             (&file).write_all(&data).expect("shm write");
         }
         let shm = self.shm.as_ref().unwrap();
@@ -636,7 +716,7 @@ impl App {
         pool.destroy();
         surface.attach(Some(&buffer), 0, 0);
         surface.damage_buffer(0, 0, w, h);
-        surface.frame(qh, (w, h, popup));
+        surface.frame(qh, (shown.0, shown.1, popup));
         surface.commit();
     }
 
@@ -712,6 +792,10 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
                 "zwp_pointer_constraints_v1" => {
                     app.lock.constraints = Some(registry.bind(name, 1, qh, ()))
                 }
+                "wp_fractional_scale_manager_v1" => {
+                    app.scaling.manager = Some(registry.bind(name, 1, qh, ()))
+                }
+                "wp_viewporter" => app.scaling.viewporter = Some(registry.bind(name, 1, qh, ())),
                 "zwp_idle_inhibit_manager_v1" => {
                     app.idle_manager = Some(registry.bind(name, 1, qh, ()))
                 }
@@ -1513,6 +1597,7 @@ impl Dispatch<wl_output::WlOutput, ()> for App {
                 physical_height,
                 ..
             } => say(format!("output size {physical_width} {physical_height}")),
+            wl_output::Event::Scale { factor } => say(format!("output scale {factor}")),
             _ => {}
         }
     }
@@ -1551,6 +1636,9 @@ fn main() {
     let mut move_me = false;
     let mut lock = LockMe::default();
     let mut idle_inhibit = false;
+    let mut fractional = false;
+    let mut checker = false;
+    let mut buffer_scale = 1;
     let mut maximize = false;
     let mut fullscreen = false;
     let mut minimize = false;
@@ -1570,6 +1658,8 @@ fn main() {
             "--confine",
             "--oneshot",
             "--idle-inhibit",
+            "--fractional",
+            "--checker",
             "--maximize",
             "--fullscreen",
             "--minimize",
@@ -1697,10 +1787,19 @@ fn main() {
                 lock.oneshot = true;
                 continue;
             }
+            "--fractional" => {
+                fractional = true;
+                continue;
+            }
+            "--checker" => {
+                checker = true;
+                continue;
+            }
             "--idle-inhibit" => {
                 idle_inhibit = true;
                 continue;
             }
+            "--buffer-scale" => buffer_scale = v.parse().expect("--buffer-scale N"),
             "--hint" => {
                 let (x, y) = v.split_once(',').expect("--hint X,Y");
                 lock.hint = Some((x.parse().expect("X"), y.parse().expect("Y")));
@@ -1789,6 +1888,15 @@ fn main() {
         cursor,
         move_me,
         lock,
+        scaling: Scaling {
+            fractional,
+            scale: 0,
+            buffer_scale,
+            checker,
+            manager: None,
+            viewporter: None,
+            viewports: Vec::new(),
+        },
         idle_inhibit,
         idle_manager: None,
         inhibitor: None,
@@ -1829,6 +1937,11 @@ fn main() {
         app.primary_device = Some(manager.get_device(seat, &qh, ()));
     }
     let surface = compositor.create_surface(&qh, ());
+    if fractional {
+        let manager = app.scaling.manager.as_ref();
+        let manager = manager.expect("no wp_fractional_scale_manager_v1");
+        manager.get_fractional_scale(&surface, &qh, ());
+    }
     let xs = wm_base.get_xdg_surface(&surface, &qh, false);
     let top = xs.get_toplevel(&qh, ());
     top.set_title(title);

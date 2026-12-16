@@ -161,6 +161,7 @@ impl State {
         if self.contacts.contains_key(&id) || !self.client_uses_touch(&root) {
             return;
         }
+        let (x, y) = (x / self.scale, y / self.scale);
         let (surface, (ox, oy)) = surface_under(&root, x, y);
         // XI2 IDs keep increasing. Reuse slots once they are released so
         // Smithay's slot state is bounded by the simultaneous contacts.
@@ -187,6 +188,7 @@ impl State {
             return;
         };
         contact.time = time;
+        let (x, y) = (x / self.scale, y / self.scale);
         let slot = Some(contact.slot).into();
         if let Some(touch) = self.touch.clone() {
             touch.motion(
