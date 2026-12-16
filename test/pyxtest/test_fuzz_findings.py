@@ -168,6 +168,33 @@ class TestWideDashes:
         reply = client.conn.recv_response(timeout=15.0)
         assert set(struct.unpack_from("<2500I", reply.data, 32)) == {0xffffff}
 
+    @pytest.mark.parametrize("function", [COPY, XOR], ids=["copy", "xor"])
+    @pytest.mark.parametrize("vertical", [False, True], ids=["horizontal", "vertical"])
+    @pytest.mark.parametrize("backwards", [False, True], ids=["from", "to"])
+    def test_cap_beyond_the_coordinates(self, client, function, vertical, backwards):
+        """a cap that starts before -32768 made all of the line vanish"""
+        pixmap = client.conn.alloc_id()
+        client.send(53, 24, "IIHH", pixmap, client.conn.root_window, 50, 50)
+        black = self._gc(client, 0, 0, self.BUTT, 4)
+        client.send(56, 0, "III", black, 1 << 2, 0)
+        client.send(70, 0, "IIhhHH", pixmap, black, 0, 0, 50, 50)
+        gc = self._gc(client, 20, 0, self.PROJECTING, 4, function)
+        points = [(-32765, 25), (200, 25)]
+        if backwards:
+            points.reverse()
+        # a third point: xor then collects the spans of the whole line
+        points.append((points[-1][0], 300))
+        if vertical:
+            points = [(y, x) for x, y in points]
+        client.send(65, 0, "IIhhhhhh", pixmap, gc, *(v for p in points for v in p))
+        client.send(73, 2, "IhhHHI", pixmap, 10, 10, 1, 1, 0xffffff)
+        inside = struct.unpack_from("<I", client.conn.recv_response().data, 32)[0]
+        client.send(73, 2, "IhhHHI", pixmap, 25, 25, 1, 1, 0xffffff)
+        middle = struct.unpack_from("<I", client.conn.recv_response().data, 32)[0]
+        client.send(73, 2, "IhhHHI", pixmap, 2, 2, 1, 1, 0xffffff)
+        outside = struct.unpack_from("<I", client.conn.recv_response().data, 32)[0]
+        assert (inside, middle, outside) == (0, 0xffffff, 0)
+
 
 class TestExtensions:
     def test_render_filter_of_a_swapped_client(self, swapped):
