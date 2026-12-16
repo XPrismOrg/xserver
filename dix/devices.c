@@ -361,6 +361,27 @@ SendDevicePresenceEvent(int deviceid, int type)
                           (xEvent *) &ev, 1);
 }
 
+/* A floating device has a sprite of its own, which is never shown and which
+ * FreeSprite() leaves alone, as the device does not count as its owner. */
+static void
+FreeFloatingSprite(DeviceIntPtr dev)
+{
+    SpritePtr sprite = dev->spriteInfo->sprite;
+
+    if (InputDevIsMaster(dev) || dev->spriteInfo->paired != dev || !sprite)
+        return;
+
+    ScreenPtr pScreen = miPointerGetScreen(dev);
+    if (!pScreen)
+        pScreen = dixGetMasterScreen();
+    pScreen->DeviceCursorCleanup(dev, pScreen);
+    FreeCursor(sprite->current, None);
+    free(sprite->spriteTrace);
+    free(sprite);
+    dev->spriteInfo->sprite = NULL;
+    dev->spriteInfo->paired = NULL;
+}
+
 /**
  * Enable the device through the driver, add the device to the device list.
  * Switch device ON through the driver and push it onto the global device
@@ -513,7 +534,7 @@ DisableDevice(DeviceIntPtr dev, BOOL sendevent)
                 DisableDevice(other, sendevent);
     }
 
-    if (dev->spriteInfo->paired)
+    if (InputDevIsMaster(dev))
         dev->spriteInfo->paired = NULL;
 
     input_lock();
@@ -533,7 +554,9 @@ DisableDevice(DeviceIntPtr dev, BOOL sendevent)
         if (clients[i] && clients[i]->clientPtr == dev)
             clients[i]->clientPtr = NULL;
 
+    FreeFloatingSprite(dev);
     FreeSprite(dev);
+    dev->spriteInfo->paired = NULL;
 
     LeaveWindow(dev);
     SetFocusOut(dev);
@@ -1006,6 +1029,7 @@ CloseDevice(DeviceIntPtr dev)
     if (dev->inited)
         (void) (*dev->deviceProc) (dev, DEVICE_CLOSE);
 
+    FreeFloatingSprite(dev);
     FreeSprite(dev);
 
     if (InputDevIsMaster(dev)) {
@@ -1088,15 +1112,17 @@ CloseDownDevices(void)
     /* Float all SDs before closing them. Note that at this point resources
      * (e.g. cursors) have been freed already, so we can't just call
      * AttachDevice(NULL, dev, NULL). Instead, we have to forcibly set master
-     * to NULL and pretend nothing happened.
+     * to NULL and pretend nothing happened. Don't ask InputDevIsFloating():
+     * a device whose master is switched off, and so has no pair, counts as
+     * floating but still points to the master that is about to be freed.
      */
     for (DeviceIntPtr dev = inputInfo.devices; dev; dev = dev->next) {
-        if (!InputDevIsMaster(dev) && !InputDevIsFloating(dev))
+        if (!InputDevIsMaster(dev))
             dev->master = NULL;
     }
 
     for (DeviceIntPtr dev = inputInfo.off_devices; dev; dev = dev->next) {
-        if (!InputDevIsMaster(dev) && !InputDevIsFloating(dev))
+        if (!InputDevIsMaster(dev))
             dev->master = NULL;
     }
 
@@ -1245,6 +1271,17 @@ RemoveDevice(DeviceIntPtr dev, BOOL sendevent)
     }
 
     RemovePassiveGrabsForDevice(dev);
+
+    /* Disabling a master floats its devices, but more can be attached to it
+     * while it is disabled. */
+    if (InputDevIsMaster(dev)) {
+        for (DeviceIntPtr other = inputInfo.devices; other; other = other->next)
+            if (other->master == dev)
+                AttachDevice(NULL, other, NULL);
+        for (DeviceIntPtr other = inputInfo.off_devices; other; other = other->next)
+            if (other->master == dev)
+                AttachDevice(NULL, other, NULL);
+    }
 
     int flag = InputDevIsMaster(dev) ? XIMasterRemoved : XISlaveRemoved;
 
@@ -2597,19 +2634,15 @@ AttachDevice(ClientPtr client, DeviceIntPtr dev, DeviceIntPtr master)
     if (master && !InputDevIsMaster(master))    /* can't attach to slaves */
         return BadDevice;
 
-    /* set from floating to floating? */
-    if (InputDevIsFloating(dev) && !master && dev->enabled)
+    /* set from floating to floating? (A device whose master has lost its pair
+     * also counts as floating, but has a master to let go of.) */
+    if (InputDevIsFloating(dev) && !dev->master && !master && dev->enabled)
         return Success;
 
     input_lock();
 
     /* free the existing sprite. */
-    if (InputDevIsFloating(dev) && dev->spriteInfo->paired == dev) {
-        ScreenPtr pScreen = miPointerGetScreen(dev);
-        pScreen->DeviceCursorCleanup(dev, pScreen);
-        free(dev->spriteInfo->sprite);
-        dev->spriteInfo->sprite = NULL;
-    }
+    FreeFloatingSprite(dev);
 
     if (dev->master != master)
         TouchFeedbackDetach(dev);

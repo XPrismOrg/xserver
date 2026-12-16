@@ -188,10 +188,10 @@ class TestInput:
     def _devices(client, xi):
         client.send(xi, 48, "Hxx", 0)                                   # XIQueryDevice
         data = client.conn.recv_response().data
-        at, ids = 32, []
+        at, ids = 32, {}
         for _ in range(struct.unpack_from(client.bo + "H", data, 8)[0]):
-            dev, _use, _att, classes, name = struct.unpack_from(client.bo + "5H", data, at)
-            ids.append(dev)
+            dev, use, _att, classes, name = struct.unpack_from(client.bo + "5H", data, at)
+            ids[dev] = use, data[at + 12:at + 12 + name]
             at += 12 + (name + 3) // 4 * 4
             for _ in range(classes):
                 at += 4 * struct.unpack_from(client.bo + "H", data, at + 2)[0]
@@ -232,6 +232,37 @@ class TestInput:
         client.send(44, 0, "")                                          # QueryKeymap
         client.send(4, 0, "I", 1)                                       # DestroyWindow: BadWindow
         assert client.errors() == [3]
+
+    @pytest.mark.parametrize("which", [0, 1])
+    def test_remove_a_switched_off_master_with_a_device(self, client, which):
+        """The attached device kept a pointer to the master."""
+        xi = client.ext(Extension.XI)
+        masters = self._add_master(client, xi, enable=1)
+        self._enable(client, xi, masters[1], 0)
+        self._enable(client, xi, masters[0], 0)
+        kind = (3, 4)[which]                                            # XISlavePointer, -Keyboard
+        slave = next(dev for dev, (use, name) in self._devices(client, xi).items()
+                     if use == kind and b"XTEST" not in name)
+        client.send(xi, 43, "B3x" "HHHH", 1, 3, 2, slave, masters[which])   # XIAttachSlave
+        client.send(xi, 43, "B3x" "HHHBxHH", 1, 2, 3, masters[which], 2, 0, 0)  # XIRemoveMaster
+        assert client.errors() == []
+        devices = self._devices(client, xi)
+        assert masters[which] not in devices
+        assert devices[slave][0] == 5                                   # XIFloatingSlave
+
+    def test_detach_and_attach_again(self, client):
+        """Leaked the sprite's window list and cursor (seen with detect_leaks=1)."""
+        xi = client.ext(Extension.XI)
+        slave = next(dev for dev, (use, name) in self._devices(client, xi).items()
+                     if use == 3 and b"XTEST" not in name)
+        for _ in range(3):
+            client.send(xi, 43, "B3x" "HHHxx", 1, 4, 2, slave)          # XIDetachSlave
+            client.send(xi, 43, "B3x" "HHHH", 1, 3, 2, slave, 2)        # XIAttachSlave
+        client.send(xi, 43, "B3x" "HHHxx", 1, 4, 2, slave)
+        self._enable(client, xi, slave, 0)
+        self._enable(client, xi, slave, 1)
+        assert client.errors() == []
+        assert self._devices(client, xi)[slave][0] == 3
 
     def _xkb(self, client):
         xkb = client.ext(Extension.XKB)
