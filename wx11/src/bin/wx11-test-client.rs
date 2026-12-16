@@ -52,6 +52,7 @@
 // "locked", "unlocked", "confined", "unconfined", and how the mouse moves,
 // "relative DX DY RAWDX RAWDY". Pressing A gives it up, with --hint X,Y
 // asking for the pointer to be there afterwards. --oneshot asks once only.
+// --idle-inhibit keeps the screen on ("inhibiting"), until A is pressed.
 //
 //   wx11-test-client [--title T] [--app-id ID] [--color RRGGBB] [--size WxH]
 //                    [--popup WxH+X+Y [--popup-color RRGGBB] [--grab] [--popup-slide]]
@@ -59,7 +60,7 @@
 //                    [--paste [--paste-late MS]] [--drop] [--drag TEXT] [--mime TYPE]
 //                    [--primary] [--alpha] [--cursor RRGGBB] [--move] [--maximize] [--fullscreen] [--minimize]
 //                    [--security-context APP_ID]
-//                    [--lock | --confine] [--oneshot] [--hint X,Y]
+//                    [--lock | --confine] [--oneshot] [--hint X,Y] [--idle-inhibit]
 //                    [--dmabuf CARD [--frames N] [--dmabuf-bad]]
 
 use std::fs::File;
@@ -73,6 +74,9 @@ use wayland_client::protocol::{
 };
 use wayland_client::{
     delegate_noop, event_created_child, Connection, Dispatch, QueueHandle, WEnum,
+};
+use wayland_protocols::wp::idle_inhibit::zv1::client::{
+    zwp_idle_inhibit_manager_v1, zwp_idle_inhibitor_v1,
 };
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
     zwp_linux_buffer_params_v1, zwp_linux_dmabuf_v1,
@@ -226,6 +230,8 @@ impl Dispatch<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for App {
     }
 }
 
+delegate_noop!(App: ignore zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1);
+delegate_noop!(App: ignore zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1);
 delegate_noop!(App: ignore zwp_pointer_constraints_v1::ZwpPointerConstraintsV1);
 delegate_noop!(App: ignore zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1);
 
@@ -270,6 +276,9 @@ struct App {
     /// --move: drag the window by its surface
     move_me: bool,
     lock: LockMe,
+    idle_inhibit: bool,
+    idle_manager: Option<zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1>,
+    inhibitor: Option<zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1>,
     toplevel: Option<xdg_toplevel::XdgToplevel>,
     primary_manager:
         Option<zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1>,
@@ -703,6 +712,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
                 "zwp_pointer_constraints_v1" => {
                     app.lock.constraints = Some(registry.bind(name, 1, qh, ()))
                 }
+                "zwp_idle_inhibit_manager_v1" => {
+                    app.idle_manager = Some(registry.bind(name, 1, qh, ()))
+                }
                 "zwp_relative_pointer_manager_v1" => {
                     app.lock.relative = Some(registry.bind(name, 1, qh, ()))
                 }
@@ -981,6 +993,13 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for App {
             wl_keyboard::Event::Enter { surface, .. } if app.is_popup(&surface) => {
                 say("keyboard enter popup".into())
             }
+            wl_keyboard::Event::Enter { .. } if app.idle_inhibit && app.inhibitor.is_none() => {
+                say("keyboard enter".into());
+                if let (Some(m), Some(s)) = (&app.idle_manager, &app.surface) {
+                    app.inhibitor = Some(m.create_inhibitor(s, qh, ()));
+                    say("inhibiting".into());
+                }
+            }
             wl_keyboard::Event::Enter { serial, .. } => {
                 say("keyboard enter".into());
                 // copy once we may: with the serial of the focus
@@ -1007,6 +1026,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for App {
                 say(format!("key {key} {}", pressed(state)));
                 if key == 30 {
                     app.lock.stop(app.surface.as_ref());
+                    if let Some(i) = app.inhibitor.take() {
+                        i.destroy();
+                    }
                 }
             }
             wl_keyboard::Event::Modifiers { mods_depressed, .. } => {
@@ -1528,6 +1550,7 @@ fn main() {
     let mut cursor = None;
     let mut move_me = false;
     let mut lock = LockMe::default();
+    let mut idle_inhibit = false;
     let mut maximize = false;
     let mut fullscreen = false;
     let mut minimize = false;
@@ -1546,6 +1569,7 @@ fn main() {
             "--lock",
             "--confine",
             "--oneshot",
+            "--idle-inhibit",
             "--maximize",
             "--fullscreen",
             "--minimize",
@@ -1673,6 +1697,10 @@ fn main() {
                 lock.oneshot = true;
                 continue;
             }
+            "--idle-inhibit" => {
+                idle_inhibit = true;
+                continue;
+            }
             "--hint" => {
                 let (x, y) = v.split_once(',').expect("--hint X,Y");
                 lock.hint = Some((x.parse().expect("X"), y.parse().expect("Y")));
@@ -1761,6 +1789,9 @@ fn main() {
         cursor,
         move_me,
         lock,
+        idle_inhibit,
+        idle_manager: None,
+        inhibitor: None,
         toplevel: None,
         primary_manager: None,
         primary_device: None,

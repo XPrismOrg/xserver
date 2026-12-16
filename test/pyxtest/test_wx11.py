@@ -1958,6 +1958,38 @@ class TestPointerLock:
         assert x > 63 and y > 47
 
 
+class TestIdleInhibit:
+    """zwp_idle_inhibit_manager_v1 (video players)"""
+
+    def _saver(self, conn):
+        op = conn.query_extension("MIT-SCREEN-SAVER").opcode
+        r = _reply(conn, conn.send_request(struct.pack("<BBHI", op, 1, 2, conn.root_window)))
+        return r.data[1]                        # 0: off, 1: on
+
+    def _wait_on(self, conn, timeout):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if self._saver(conn) == 1:
+                return True
+            time.sleep(0.1)
+        return False
+
+    @pytest.mark.parametrize("how", ["destroyed", "client gone"])
+    def test_holds_off_the_screen_saver(self, xserver, client, how):
+        conn = RawX11Connection(xserver.display_num)
+        c, win = _shown(xserver, client, "a film", "--idle-inhibit")
+        inp = Input(xserver)
+        inp.focus(win)
+        c.wait_for("inhibiting")
+        conn.send_request(struct.pack("<BxHhhBBxx", 107, 3, 1, 0, 1, 1))    # SetScreenSaver: 1 s
+        assert not self._wait_on(conn, 2.5)
+        if how == "destroyed":
+            inp.key(X_KEY_A)
+        else:
+            c.p.kill()
+        assert self._wait_on(conn, 5), "the screen saver does not come back"
+
+
 class RawWayland:
     """a Wayland client that sends what a library would not (test/fuzz/wlfuzz.py)"""
 

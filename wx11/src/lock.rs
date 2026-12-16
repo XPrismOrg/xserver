@@ -131,18 +131,7 @@ impl State {
         if self.lock_refused.is_some_and(|t| t.elapsed() < RETRY) {
             return;
         }
-        let root_conn = self.toplevels.values().find_map(|t| {
-            (t.window == Some(wanted.window))
-                .then(|| t.x.clone())
-                .flatten()
-        });
-        let conn = root_conn.or_else(|| {
-            self.popups
-                .values()
-                .find(|p| p.window == Some(wanted.window))
-                .and_then(|p| p.x.clone())
-        });
-        let Some(conn) = conn else {
+        let Some(conn) = self.conn_of_window(wanted.window) else {
             return;
         };
         let got = if wanted.locked {

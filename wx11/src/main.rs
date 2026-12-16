@@ -18,6 +18,7 @@
 // bridges the clipboard.
 
 mod guard;
+mod idle;
 mod lock;
 mod touch;
 mod x;
@@ -68,6 +69,7 @@ use smithay::wayland::compositor::{
 use smithay::wayland::dmabuf::{
     get_dmabuf, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
 };
+use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
 use smithay::wayland::output::{OutputHandler, OutputManagerState};
 use smithay::wayland::pointer_constraints::PointerConstraintsState;
 use smithay::wayland::relative_pointer::RelativePointerManagerState;
@@ -318,6 +320,8 @@ pub struct State {
     present_serial: u32,
     /// the pointer lock or confinement in effect (lock.rs)
     lock: Option<lock::Lock>,
+    idle: idle::Idle,
+    _idle_inhibit: IdleInhibitManagerState,
     lock_refused: Option<Instant>,
     /// where the pointer was last, for relative motion
     last_motion: Option<(u32, f64, f64)>,
@@ -1281,6 +1285,18 @@ impl State {
         self.toplevels.values().find(|t| t.window == Some(window))
     }
 
+    /// the X connection that shows a toplevel or popup in window
+    fn conn_of_window(&self, window: u32) -> Option<Rc<XSide>> {
+        self.toplevel_for_window(window)
+            .and_then(|t| t.x.clone())
+            .or_else(|| {
+                self.popups
+                    .values()
+                    .find(|p| p.window == Some(window))
+                    .and_then(|p| p.x.clone())
+            })
+    }
+
     fn surface_for_window(&self, window: u32) -> Option<WlSurface> {
         self.toplevel_for_window(window)
             .map(|t| t.surface.wl_surface().clone())
@@ -1354,16 +1370,7 @@ impl State {
         let Some(window) = self.cursor_window else {
             return;
         };
-        let Some(conn) = self
-            .toplevel_for_window(window)
-            .and_then(|t| t.x.clone())
-            .or_else(|| {
-                self.popups
-                    .values()
-                    .find(|p| p.window == Some(window))
-                    .and_then(|p| p.x.clone())
-            })
-        else {
+        let Some(conn) = self.conn_of_window(window) else {
             return;
         };
         match self.cursor.clone() {
@@ -3085,6 +3092,8 @@ fn main() {
         presented: HashMap::new(),
         present_serial: 0,
         lock: None,
+        idle: idle::Idle::default(),
+        _idle_inhibit: IdleInhibitManagerState::new::<State>(&dh),
         lock_refused: None,
         last_motion: None,
         _pointer_constraints: PointerConstraintsState::new::<State>(&dh),
@@ -3143,6 +3152,7 @@ fn main() {
         // events x11rb read while waiting for a reply
         state.handle_x_events();
         state.update_lock();
+        state.update_idle();
         let _ = state.dh.flush_clients();
         state.drop_gone_clients();
         if !state.flush_x() {
