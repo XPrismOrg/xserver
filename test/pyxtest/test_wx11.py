@@ -437,11 +437,13 @@ EndSection
                     length, kind, major, _ = struct.unpack("@IIHH", responses.read(12))
                     assert (length, kind, major) == (12, 0, 1)
 
-                    def send(kind, contact, x, y):
+                    def send(kind, contact, x, y, sync=True):
                         # The inputtest driver's absolute axes run from 0 to 65535.
                         axes = [(x + 0.25) * 65535 / 800, (y + 0.25) * 65535 / 600]
                         sock.sendall(event.pack(event.size, 6, contact, kind, 0,
                                                 b"\x03", *axes, *([0.0] * 126)))
+                        if not sync:
+                            return
                         sock.sendall(struct.pack("@II", 8, 1))
                         assert struct.unpack("@II", responses.read(8)) == (8, 1)
 
@@ -572,7 +574,9 @@ EndSection
         else:                   # XIChangeHierarchy: XIDetachSlave
             conn.send_request(struct.pack("<BBHB3xHHHxx", opcode, 43, 4, 1, 4, 2, device))
             c.wait_for("touch up 0")
-        touch(20, 42, 118, 126)
+        # Detached, the touch has ended already: the server has no event for this
+        # one, and the driver only answers a sync after it processed an event.
+        touch(20, 42, 118, 126, sync=how == "grab")
         end = time.monotonic() + 2
         while set(_children(conn)) != before and time.monotonic() < end:
             time.sleep(0.05)

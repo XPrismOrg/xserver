@@ -394,9 +394,9 @@ class XServerProcess:
     def _setup_asan_env(self, env):
         """Configure ASAN_OPTIONS for the server subprocess.
 
-        Sets up a log file for ASAN output and configures ASAN to not
-        detect leaks (too noisy for these tests).  Any existing
-        ASAN_OPTIONS from the environment are preserved.
+        Sets up a log file for ASAN output.  Leaks are only looked for
+        if ASAN_OPTIONS in the environment asks for it (detect_leaks=1);
+        its other options are preserved too.
         """
         asan_fd, asan_path = tempfile.mkstemp(
             prefix=f"xserver-{self.server_type}-asan-",
@@ -416,8 +416,7 @@ class XServerProcess:
             part = part.strip()
             if "=" in part:
                 key, val = part.split("=", 1)
-                # Don't override our log_path
-                if key not in asan_opts:
+                if key != "log_path":
                     asan_opts[key] = val
 
         env["ASAN_OPTIONS"] = ":".join(f"{k}={v}" for k, v in asan_opts.items())
@@ -488,7 +487,8 @@ class XServerProcess:
     def _read_stderr(self):
         """Read the captured stderr content."""
         if self._stderr_file:
-            self._stderr_file.flush()
+            if not self._stderr_file.closed:
+                self._stderr_file.flush()
             try:
                 return self._stderr_path.read_text()
             except OSError:
