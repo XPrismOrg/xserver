@@ -120,7 +120,8 @@ miSubtractSpans(SpanGroup * spanGroup, Spans * sub)
     ymax = YMAX(sub);
     spans = spanGroup->group;
     for (i = spanGroup->count; i; i--, spans++) {
-        if (YMIN(spans) <= ymax && ymin <= YMAX(spans)) {
+        /* it has none left if earlier ones covered it */
+        if (spans->count > 0 && YMIN(spans) <= ymax && ymin <= YMAX(spans)) {
             subCount = sub->count;
             subPt = sub->points;
             subWid = sub->widths;
@@ -235,7 +236,7 @@ miAppendSpans(SpanGroup * spanGroup, SpanGroup * otherGroup, Spans * spans)
         ymax = spans->points[spansCount - 1].y;
         if (ymax > spanGroup->ymax)
             spanGroup->ymax = ymax;
-        if (otherGroup && otherGroup->ymin < ymax && ymin < otherGroup->ymax) {
+        if (otherGroup && otherGroup->ymin <= ymax && ymin <= otherGroup->ymax) {
             miSubtractSpans(otherGroup, spans);
         }
     }
@@ -628,6 +629,50 @@ fillSpans(DrawablePtr pDrawable, GCPtr pGC, unsigned long pixel, Spans * spans,
         AppendSpanGroup(pGC, pixel, spans, spanData);
 }
 
+/*
+ * The box outside of which nothing is visible, in the coordinates spans have
+ * here (the drawable's own, or the screen's if pGC->miTranslate). Lines can be
+ * 65535 pixels wide and have a dash per pixel: without leaving out what is not
+ * visible, a single request takes minutes and gigabytes.
+ */
+static BoxRec
+miSpanClip(DrawablePtr pDrawable, GCPtr pGC)
+{
+    BoxRec box = { MINSHORT, MINSHORT, MAXSHORT, MAXSHORT };
+
+    if (pGC->miTranslate && pGC->pCompositeClip)
+        box = *RegionExtents(pGC->pCompositeClip);
+    return box;
+}
+
+/*
+ * Add a span, cut to the clip box: positions are 16-bit, and lines reach
+ * beyond that. Returns if it was added.
+ */
+static inline bool
+miPutSpan(const BoxRec *clip, DDXPointPtr pt, int *width, int x, int y, int w)
+{
+    int x1 = max(x, clip->x1), x2 = min(x + w, clip->x2);
+
+    if (x1 >= x2 || y < clip->y1 || y >= clip->y2)
+        return false;
+    pt->x = x1;
+    pt->y = y;
+    *width = x2 - x1;
+    return true;
+}
+
+/* n steps of a polygon's edge at once; e is in (-dy, 0] between steps */
+static inline void
+miStepEdge(int n, int *x, int *e, int stepx, int signdx, int dx, int dy)
+{
+    int64_t total = *e + (int64_t) n * dx;
+    int64_t wraps = total > 0 ? (total + dy - 1) / dy : 0;
+
+    *x += (int) ((int64_t) n * stepx + wraps * signdx);
+    *e = (int) (total - wraps * dy);
+}
+
 static void
 miFillPolyHelper(DrawablePtr pDrawable, GCPtr pGC, unsigned long pixel,
                  SpanDataPtr spanData, int y, int overall_height,
@@ -651,18 +696,22 @@ miFillPolyHelper(DrawablePtr pDrawable, GCPtr pGC, unsigned long pixel,
     int *pwidth;
     int xorg;
     Spans spanRec;
-
-    if (!InitSpans(&spanRec, overall_height))
-        return;
-    ppt = spanRec.points;
-    pwidth = spanRec.widths;
+    const BoxRec clip = miSpanClip(pDrawable, pGC);
+    int top, bottom;
 
     xorg = 0;
     if (pGC->miTranslate) {
         y += pDrawable->y;
         xorg = pDrawable->x;
     }
-    while ((left_count || left_height) && (right_count || right_height)) {
+    top = max(y, clip.y1);
+    bottom = min(y + overall_height, clip.y2);
+    if (top >= bottom || !InitSpans(&spanRec, bottom - top))
+        return;
+    ppt = spanRec.points;
+    pwidth = spanRec.widths;
+
+    while (y < bottom && (left_count || left_height) && (right_count || right_height)) {
         if (!left_height && left_count) {
             left_height = left->height;
             left_x = left->x;
@@ -694,12 +743,24 @@ miFillPolyHelper(DrawablePtr pDrawable, GCPtr pGC, unsigned long pixel,
         left_height -= height;
         right_height -= height;
 
+        if (y < top && height > 0) {
+            int skip = min(height, top - y);
+
+            miStepEdge(skip, &left_x, &left_e, left_stepx, left_signdx,
+                       left_dx, left_dy);
+            miStepEdge(skip, &right_x, &right_e, right_stepx, right_signdx,
+                       right_dx, right_dy);
+            y += skip;
+            height -= skip;
+        }
+        if (height > bottom - y)
+            height = bottom - y;
+
         while (--height >= 0) {
-            if (right_x >= left_x) {
-                ppt->y = y;
-                ppt->x = left_x + xorg;
+            if (miPutSpan(&clip, ppt, pwidth, left_x + xorg, y,
+                          right_x - left_x + 1)) {
                 ppt++;
-                *pwidth++ = right_x - left_x + 1;
+                pwidth++;
             }
             y++;
 
@@ -752,15 +813,22 @@ miFillRectPolyHelper(DrawablePtr pDrawable,
         }
     }
     else {
-        if (!InitSpans(&spanRec, h))
-            return;
-        ppt = spanRec.points;
-        pwidth = spanRec.widths;
+        const BoxRec clip = miSpanClip(pDrawable, pGC);
+        int bottom;
 
         if (pGC->miTranslate) {
             y += pDrawable->y;
             x += pDrawable->x;
         }
+        bottom = min(y + h, clip.y2);
+        y = max(y, clip.y1);
+        h = bottom - y;
+        if (h <= 0 || x >= clip.x2 || x + w <= clip.x1 ||
+            !InitSpans(&spanRec, h))
+            return;
+        ppt = spanRec.points;
+        pwidth = spanRec.widths;
+
         while (h--) {
             ppt->x = x;
             ppt->y = y;
@@ -778,7 +846,7 @@ miPolyBuildEdge(double x0, double y0, double k, /* x0 * dy - y0 * dx */
                 int dx, int dy, int xi, int yi, int left, PolyEdgePtr edge)
 {
     int x, y, e;
-    int xady;
+    int64_t xady;               /* beyond 32 bits for the widest lines */
 
     if (dy < 0) {
         dy = -dy;
@@ -797,14 +865,15 @@ miPolyBuildEdge(double x0, double y0, double k, /* x0 * dy - y0 * dx */
     }
 #endif
     y = ICEIL(y0);
-    xady = ICEIL(k) + y * dx;
+    k = ceil(k);
+    xady = (int64_t) k + (int64_t) y * dx;
 
     if (xady <= 0)
         x = -(-xady / dy) - 1;
     else
         x = (xady - 1) / dy;
 
-    e = xady - x * dy;
+    e = xady - (int64_t) x * dy;
 
     if (dx >= 0) {
         edge->signdx = 1;
@@ -1096,7 +1165,7 @@ miLineJoin(DrawablePtr pDrawable,
 }
 
 static int
-miLineArcI(DrawablePtr pDraw,
+miLineArcI(DrawablePtr pDraw, const BoxRec *clip,
            GCPtr pGC, int xorg, int yorg, DDXPointPtr points, int *widths)
 {
     DDXPointPtr tpts, bpts;
@@ -1135,15 +1204,15 @@ miLineArcI(DrawablePtr pDraw,
         slw = (x * 2) + 1;
         if ((e == ex) && (slw > 1))
             slw--;
-        tpts->x = xorg - x;
-        tpts->y = yorg - y;
+        if (!miPutSpan(clip, tpts, twids, xorg - x, yorg - y, slw))
+            *twids = 0;
         tpts++;
-        *twids++ = slw;
+        twids++;
         if ((y != 0) && ((slw > 1) || (e != ex))) {
             bpts--;
-            bpts->x = xorg - x;
-            bpts->y = yorg + y;
-            *--bwids = slw;
+            bwids--;
+            if (!miPutSpan(clip, bpts, bwids, xorg - x, yorg + y, slw))
+                *bwids = 0;
         }
     }
     return pGC->lineWidth;
@@ -1172,6 +1241,58 @@ miLineArcI(DrawablePtr pDraw,
 	} \
     }
 
+/* leave out the spans of no width; returns how many are left */
+static int
+miDropEmptySpans(DDXPointPtr pts, int *wids, int n)
+{
+    int kept = 0;
+
+    for (int i = 0; i < n; i++) {
+        if (wids[i] > 0) {
+            pts[kept] = pts[i];
+            wids[kept++] = wids[i];
+        }
+    }
+    return kept;
+}
+
+/*
+ * miLineArcD() moves a side of the circle by one pixel (dir) for as long as
+ * its error term is positive: "x += dir; err += sign * (c - 2 * x)", where
+ * each of the first max moves lowers err. Make all these moves at once; the
+ * caller's own loop then finds nothing, or the last one or two, to do.
+ */
+static void
+miArcJump(double *err, int *x, double c, int sign, int dir, int max)
+{
+    int lo = 0, hi = max;
+
+#define ARC_MOVED(m) \
+    (*err + sign * ((m) * c - 2.0 * (m) * *x - dir * (double) (m) * ((m) + 1.0)))
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+
+        if (ARC_MOVED(mid) > 0.0)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    *err = ARC_MOVED(lo);
+    *x += dir * lo;
+#undef ARC_MOVED
+}
+
+/* the clip edges' steps (CLIPSTEPEDGE) for the rows left out before row */
+static void
+miArcSkipEdge(PolyEdgePtr edge, int *edgey, int from, int row)
+{
+    if (*edgey >= from && *edgey < row) {
+        miStepEdge(row - *edgey, &edge->x, &edge->e, edge->stepx,
+                   edge->signdx, edge->dx, edge->dy);
+        *edgey = row;
+    }
+}
+
 static int
 miLineArcD(DrawablePtr pDraw,
            GCPtr pGC,
@@ -1190,6 +1311,8 @@ miLineArcD(DrawablePtr pDraw,
     int ymin, ymax;
     bool edge1IsMin, edge2IsMin;
     int ymin1, ymin2;
+    int skip;
+    const BoxRec clip = miSpanClip(pDraw, pGC);
 
     pts = points;
     wids = widths;
@@ -1261,7 +1384,20 @@ miLineArcD(DrawablePtr pDraw,
     boty = (y0 < -0.5) ? 1 : 0;
     if (ybase + y - boty > ymax)
         boty = ymax - ybase - y;
-    while (y > boty) {
+    skip = min(y - boty, clip.y1 - 1 - ybase);
+    if (skip > 0) {
+        /* the sum of k over these rows */
+        k = skip * ((y * 2) + yk) - (double) skip * (skip - 1);
+        er += k;
+        miArcJump(&er, &xr, xrk, 1, 1, pGC->lineWidth + 2);
+        el += k;
+        miArcJump(&el, &xl, xlk, -1, -1, pGC->lineWidth + 2);
+        miArcSkipEdge(edge1, &edgey1, max(ybase + 1, ymin), ybase + skip + 1);
+        miArcSkipEdge(edge2, &edgey2, max(ybase + 1, ymin), ybase + skip + 1);
+        y -= skip;
+        ybase += skip;
+    }
+    while (y > boty && ybase < clip.y2 - 1) {
         k = (y * 2) + yk;
         er += k;
         while (er > 0.0) {
@@ -1281,11 +1417,9 @@ miLineArcD(DrawablePtr pDraw,
         xcr = xr + xbase;
         CLIPSTEPEDGE(edgey1, edge1, edgeleft1);
         CLIPSTEPEDGE(edgey2, edge2, edgeleft2);
-        if (xcr >= xcl) {
-            pts->x = xcl;
-            pts->y = ybase;
+        if (miPutSpan(&clip, pts, wids, xcl, ybase, xcr - xcl + 1)) {
             pts++;
-            *wids++ = xcr - xcl + 1;
+            wids++;
         }
     }
     er = xrk - (xr * 2) - er;
@@ -1293,7 +1427,19 @@ miLineArcD(DrawablePtr pDraw,
     boty = floor(-y0 - radius + 1.0);
     if (ybase + y - boty > ymax)
         boty = ymax - ybase - y;
-    while (y > boty) {
+    skip = min(y - boty, clip.y1 - 1 - ybase);
+    if (skip > 0) {
+        k = skip * ((y * 2) + yk) - (double) skip * (skip - 1);
+        er -= k;
+        miArcJump(&er, &xr, xrk, 1, -1, max(xr - 1, 0));
+        el -= k;
+        miArcJump(&el, &xl, xlk, -1, 1, max(-xl, 0));
+        miArcSkipEdge(edge1, &edgey1, max(ybase + 1, ymin), ybase + skip + 1);
+        miArcSkipEdge(edge2, &edgey2, max(ybase + 1, ymin), ybase + skip + 1);
+        y -= skip;
+        ybase += skip;
+    }
+    while (y > boty && ybase < clip.y2 - 1) {
         k = (y * 2) + yk;
         er -= k;
         while ((er >= 0.0) && (xr >= 0)) {
@@ -1313,11 +1459,9 @@ miLineArcD(DrawablePtr pDraw,
         xcr = xr + xbase;
         CLIPSTEPEDGE(edgey1, edge1, edgeleft1);
         CLIPSTEPEDGE(edgey2, edge2, edgeleft2);
-        if (xcr >= xcl) {
-            pts->x = xcl;
-            pts->y = ybase;
+        if (miPutSpan(&clip, pts, wids, xcl, ybase, xcr - xcl + 1)) {
             pts++;
-            *wids++ = xcr - xcl + 1;
+            wids++;
         }
     }
     return pts - points;
@@ -1440,6 +1584,7 @@ miLineArc(DrawablePtr pDraw,
     int xorgi = 0, yorgi = 0;
     Spans spanRec;
     int n;
+    const BoxRec clip = miSpanClip(pDraw, pGC);
     PolyEdgeRec edge1 = { 0 }, edge2 = { 0 };
     int edgey1, edgey2;
     Bool edgeleft1, edgeleft2;
@@ -1475,17 +1620,45 @@ miLineArc(DrawablePtr pDraw,
         }
         isInt = FALSE;
     }
-    if (!InitSpans(&spanRec, pGC->lineWidth))
+    if (pGC->miTranslate) {
+        double r = pGC->lineWidth / 2.0 + 2.0;
+        double x = (isInt ? xorgi : xorg) + pDraw->x;
+        double y = (isInt ? yorgi : yorg) + pDraw->y;
+
+        if (x + r < clip.x1 || x - r > clip.x2 ||
+            y + r < clip.y1 || y - r > clip.y2)
+            return;
+    }
+    if (!InitSpans(&spanRec, isInt ? pGC->lineWidth :
+                   min(pGC->lineWidth, clip.y2 - clip.y1)))
         return;
-    if (isInt)
-        n = miLineArcI(pDraw, pGC, xorgi, yorgi, spanRec.points,
+    if (isInt) {
+        n = miLineArcI(pDraw, &clip, pGC, xorgi, yorgi, spanRec.points,
                        spanRec.widths);
+        n = miDropEmptySpans(spanRec.points, spanRec.widths, n);
+        if (spanData && n > 0 && n < pGC->lineWidth) {
+            /* these are kept until the whole request is drawn */
+            void *p = reallocarray(spanRec.points, n, sizeof(*spanRec.points));
+
+            if (p)
+                spanRec.points = p;
+            p = reallocarray(spanRec.widths, n, sizeof(*spanRec.widths));
+            if (p)
+                spanRec.widths = p;
+        }
+    }
     else
         n = miLineArcD(pDraw, pGC, xorg, yorg, spanRec.points, spanRec.widths,
                        &edge1, edgey1, edgeleft1, &edge2, edgey2, edgeleft2);
     spanRec.count = n;
     fillSpans(pDraw, pGC, pixel, &spanRec, spanData);
 }
+
+/* the corners and sides of a piece of a line */
+#define V_TOP	    0
+#define V_RIGHT	    1
+#define V_BOTTOM    2
+#define V_LEFT	    3
 
 static void
 miLineProjectingCap(DrawablePtr pDrawable, GCPtr pGC, unsigned long pixel,
@@ -1495,16 +1668,8 @@ miLineProjectingCap(DrawablePtr pDrawable, GCPtr pGC, unsigned long pixel,
     int xorgi = 0, yorgi = 0;
     int lw;
     PolyEdgeRec lefts[4], rights[4];
-    int lefty, righty, topy, bottomy;
-    PolyEdgePtr left, right;
-    PolyEdgePtr top, bottom;
-    double xa, ya;
-    double k;
-    double xap, yap;
+    int topy, bottomy;
     int dx, dy;
-    double projectXoff, projectYoff;
-    double maxy;
-    int finaly;
 
     if (isInt) {
         xorgi = face->x;
@@ -1513,7 +1678,6 @@ miLineProjectingCap(DrawablePtr pDrawable, GCPtr pGC, unsigned long pixel,
     lw = pGC->lineWidth;
     dx = face->dx;
     dy = face->dy;
-    k = face->k;
     if (dy == 0) {
         lefts[0].height = lw;
         lefts[0].x = xorgi;
@@ -1566,79 +1730,40 @@ miLineProjectingCap(DrawablePtr pDrawable, GCPtr pGC, unsigned long pixel,
                          lefts, rights, 1, 1);
     }
     else {
-        xa = face->xa;
-        ya = face->ya;
-        projectXoff = -ya;
-        projectYoff = xa;
-        if (dx < 0) {
-            right = &rights[1];
-            left = &lefts[0];
-            top = &rights[0];
-            bottom = &lefts[1];
-        }
-        else {
-            right = &rights[0];
-            left = &lefts[1];
-            top = &lefts[0];
-            bottom = &rights[1];
-        }
-        if (isLeft) {
-            righty = miPolyBuildEdge(xa, ya, k, dx, dy, xorgi, yorgi, 0, right);
+        /* as at the start of a line with this cap: a rectangle from the
+         * face, half a line width in the direction away from the line */
+        PolyVertexRec vertices[4];
+        PolySlopeRec slopes[4];
+        int nleft, nright, height;
+        double l = lw / 2.0, L = hypot((double) dx, (double) dy);
+        double rdx = l / L * dx, rdy = l / L * dy;
 
-            xa = -xa;
-            ya = -ya;
-            k = -k;
-            lefty = miPolyBuildEdge(xa - projectXoff, ya - projectYoff,
-                                    k, dx, dy, xorgi, yorgi, 1, left);
-            if (dx > 0) {
-                ya = -ya;
-                xa = -xa;
-            }
-            xap = xa - projectXoff;
-            yap = ya - projectYoff;
-            topy = miPolyBuildEdge(xap, yap, xap * dx + yap * dy,
-                                   -dy, dx, xorgi, yorgi, dx > 0, top);
-            bottomy = miPolyBuildEdge(xa, ya,
-                                      0.0, -dy, dx, xorgi, yorgi, dx < 0,
-                                      bottom);
-            maxy = -ya;
-        }
-        else {
-            righty = miPolyBuildEdge(xa - projectXoff, ya - projectYoff,
-                                     k, dx, dy, xorgi, yorgi, 0, right);
+        vertices[V_TOP].x = rdy - rdx;
+        vertices[V_TOP].y = -rdx - rdy;
+        vertices[V_RIGHT].x = rdy;
+        vertices[V_RIGHT].y = -rdx;
+        vertices[V_BOTTOM].x = -rdy;
+        vertices[V_BOTTOM].y = rdx;
+        vertices[V_LEFT].x = -rdy - rdx;
+        vertices[V_LEFT].y = rdx - rdy;
 
-            xa = -xa;
-            ya = -ya;
-            k = -k;
-            lefty = miPolyBuildEdge(xa, ya, k, dx, dy, xorgi, yorgi, 1, left);
-            if (dx > 0) {
-                ya = -ya;
-                xa = -xa;
-            }
-            xap = xa - projectXoff;
-            yap = ya - projectYoff;
-            topy =
-                miPolyBuildEdge(xa, ya, 0.0, -dy, dx, xorgi, xorgi, dx > 0,
-                                top);
-            bottomy =
-                miPolyBuildEdge(xap, yap, xap * dx + yap * dy, -dy, dx, xorgi,
-                                xorgi, dx < 0, bottom);
-            maxy = -ya + projectYoff;
-        }
-        finaly = ICEIL(maxy) + yorgi;
-        if (dx < 0) {
-            left->height = bottomy - lefty;
-            right->height = finaly - righty;
-            top->height = righty - topy;
-        }
-        else {
-            right->height = bottomy - righty;
-            left->height = finaly - lefty;
-            top->height = lefty - topy;
-        }
-        bottom->height = finaly - bottomy;
-        miFillPolyHelper(pDrawable, pGC, pixel, spanData, topy,
-                         bottom->height + bottomy - topy, lefts, rights, 2, 2);
+        slopes[V_TOP].dx = dx;
+        slopes[V_TOP].dy = dy;
+        slopes[V_TOP].k = l * L;
+        slopes[V_RIGHT].dx = -dy;
+        slopes[V_RIGHT].dy = dx;
+        slopes[V_RIGHT].k = 0;
+        slopes[V_BOTTOM].dx = -dx;
+        slopes[V_BOTTOM].dy = -dy;
+        slopes[V_BOTTOM].k = l * L;
+        slopes[V_LEFT].dx = dy;
+        slopes[V_LEFT].dy = -dx;
+        slopes[V_LEFT].k = l * L;
+
+        topy = miPolyBuildPoly(vertices, slopes, 4, xorgi, yorgi,
+                               lefts, rights, &nleft, &nright, &height);
+        miFillPolyHelper(pDrawable, pGC, pixel, spanData, topy, height,
+                         lefts, rights, nleft, nright);
     }
 }
 
@@ -1994,10 +2119,6 @@ miWideLine(DrawablePtr pDrawable, GCPtr pGC,
         miCleanupSpanData(pDrawable, pGC, spanData);
 }
 
-#define V_TOP	    0
-#define V_RIGHT	    1
-#define V_BOTTOM    2
-#define V_LEFT	    3
 
 static void
 miWideDashSegment(DrawablePtr pDrawable,

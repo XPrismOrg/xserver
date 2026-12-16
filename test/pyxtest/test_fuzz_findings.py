@@ -111,6 +111,64 @@ class TestCore:
         assert client.errors() == []
 
 
+class TestWideDashes:
+    """mi/miwideline.c: lines can be 65535 pixels wide, with a dash per pixel"""
+
+    ON_OFF, DOUBLE = 1, 2
+    BUTT, ROUND, PROJECTING = 1, 2, 3
+    COPY, XOR = 3, 6
+
+    def _gc(self, client, width, style, cap, dash, function=COPY):
+        gc = client.conn.alloc_id()
+        # function, foreground, background, line width, line and cap style, dashes
+        client.send(55, 0, "IIIIIIIIII", gc, client.conn.root_window,
+                    1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 6 | 1 << 21,
+                    function, 0xffffff, 0x808080, width, style, cap, dash)
+        return gc
+
+    @pytest.mark.parametrize("style,cap,function", [
+        (DOUBLE, BUTT, COPY),
+        (DOUBLE, BUTT, XOR),
+        (ON_OFF, ROUND, XOR),
+    ], ids=["double", "double xor", "round xor"])
+    def test_widest_dashed_rectangle(self, client, style, cap, function):
+        """took from 18 s to minutes, and all the memory with xor"""
+        window = client.window()
+        client.send(8, 0, "I", window)
+        gc = self._gc(client, 65535, style, cap, 1, function)
+        client.send(67, 0, "IIhhHH", window, gc, -5000, -7000, 32000, 31000)
+        assert client.sync(timeout=15.0)[0] == []
+
+    def test_projecting_cap_of_a_closed_shape(self, client):
+        """the cap took its x for y, and drew more rows than it had room for"""
+        pixmap = client.conn.alloc_id()
+        client.send(53, 24, "IIHH", pixmap, client.conn.root_window, 420, 420)
+        # the cap is drawn when the dashes end in a gap: try some lengths
+        for dash in range(20, 250, 10):
+            gc = self._gc(client, 30, self.ON_OFF, self.PROJECTING, dash)
+            for x, y in (300, 20), (20, 300):
+                for dx, dy in (60, 25), (-60, 25), (60, -25), (-60, -25):
+                    client.send(65, 0, "IIhhhhhhhh", pixmap, gc, x, y, x + dx, y + dy,
+                                x + dy, y + dx, x, y)
+            client.send(60, 0, "I", gc)
+            assert client.errors() == []
+
+    def test_wide_line_does_not_wrap_around(self, client):
+        """the part beyond 32767 came back on the other side"""
+        pixmap = client.conn.alloc_id()
+        client.send(53, 24, "IIHH", pixmap, client.conn.root_window, 50, 50)
+        black = self._gc(client, 0, 0, self.BUTT, 4)
+        client.send(56, 0, "III", black, 1 << 2, 0)
+        client.send(70, 0, "IIhhHH", pixmap, black, 0, 0, 50, 50)
+        gc = self._gc(client, 65535, 0, self.BUTT, 4)
+        # from (20000, 20000) down to the right: the near edge is 0.7 * 32767
+        # away from its start, so that this is all inside the line
+        client.send(65, 0, "IIhhhh", pixmap, gc, 20000, -20000, -20000, 20001)
+        client.send(73, 2, "IhhHHI", pixmap, 0, 0, 50, 50, 0xffffff)
+        reply = client.conn.recv_response(timeout=15.0)
+        assert set(struct.unpack_from("<2500I", reply.data, 32)) == {0xffffff}
+
+
 class TestExtensions:
     def test_render_filter_of_a_swapped_client(self, swapped):
         """the parameters were counted with the length as the client wrote it"""
