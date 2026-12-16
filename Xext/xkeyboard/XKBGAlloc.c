@@ -272,9 +272,24 @@ XkbFreeGeomRows(XkbSectionPtr section, int first, int count, Bool freeAll)
 /***====================================================================***/
 
 static void
+_XkbClearOverlay(char *overlay_in)
+{
+    XkbOverlayPtr overlay = (XkbOverlayPtr) overlay_in;
+
+    for (int i = 0; i < overlay->num_rows; i++)
+        free(overlay->rows[i].keys);
+    free(overlay->rows);
+}
+
+static void
 _XkbClearSection(char *section_in)
 {
     XkbSectionPtr section = (XkbSectionPtr) section_in;
+
+    _XkbFreeGeomNonLeafElems(TRUE, 0, 0,
+                             &section->num_overlays, &section->sz_overlays,
+                             (char **) &section->overlays,
+                             sizeof(XkbOverlayRec), _XkbClearOverlay);
 
     if (section->rows != NULL)
         XkbFreeGeomRows(section, 0, section->num_rows, TRUE);

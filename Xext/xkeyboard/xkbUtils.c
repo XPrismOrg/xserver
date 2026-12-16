@@ -1594,41 +1594,8 @@ _XkbCopyGeom(XkbDescPtr src, XkbDescPtr dst)
             dst->geom->sz_shapes = 0;
         }
 
-        /* sections */
-        /* sections break down into doodads, and also into rows, which break
-         * down into keys. */
-        if (dst->geom->num_sections) {
-            for (i = 0, dsection = dst->geom->sections;
-                 i < dst->geom->num_sections; i++, dsection++) {
-                for (j = 0, drow = dsection->rows;
-                     j < dsection->num_rows; j++, drow++) {
-                    if (drow->num_keys)
-                        free(drow->keys);
-                }
-
-                if (dsection->num_rows)
-                    free(dsection->rows);
-
-                /* cut and waste from geom/doodad below. */
-                for (j = 0, ddoodad = dsection->doodads;
-                     j < dsection->num_doodads; j++, ddoodad++) {
-                    if (ddoodad->any.type == XkbTextDoodad) {
-                        free(ddoodad->text.text);
-                        ddoodad->text.text = NULL;
-                        free(ddoodad->text.font);
-                        ddoodad->text.font = NULL;
-                    }
-                    else if (ddoodad->any.type == XkbLogoDoodad) {
-                        free(ddoodad->logo.logo_name);
-                        ddoodad->logo.logo_name = NULL;
-                    }
-                }
-
-                free(dsection->doodads);
-            }
-
-            dst->geom->num_sections = 0;
-        }
+        /* sections, with their rows, keys, doodads and overlays */
+        XkbFreeGeomSections(dst->geom, 0, 0, TRUE);
 
         if (src->geom->num_sections) {
             /* Reallocate and clear all items. */
