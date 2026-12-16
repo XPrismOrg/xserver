@@ -1857,7 +1857,10 @@ class RawWayland:
                 body += struct.pack("=I", len(a)) + a + b"\0" * (-len(a) % 4)
             else:
                 body += struct.pack("=I", a & 0xFFFFFFFF)
-        socket.send_fds(self.sock, [struct.pack("=IHH", obj, opcode, 8 + len(body)) + body], fds)
+        # after an error wx11 closes the connection, maybe before this is
+        # sent: sync() still reads the error then (or finds there is none)
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+            socket.send_fds(self.sock, [struct.pack("=IHH", obj, opcode, 8 + len(body)) + body], fds)
 
     def bind(self, interface, version=1):
         i = self.new()
