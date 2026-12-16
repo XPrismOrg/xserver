@@ -19,6 +19,7 @@ use smithay::wayland::pointer_constraints::{
 };
 use smithay::{delegate_pointer_constraints, delegate_relative_pointer};
 
+use crate::scale::to_x;
 use crate::x::XSide;
 use crate::{surface_under, State};
 
@@ -29,7 +30,7 @@ pub struct Lock {
     conn: Rc<XSide>,
     /// locked in place, or else confined to the window
     locked: bool,
-    /// where the pointer stays, in the window
+    /// where the pointer stays, in the window (pixels)
     at: (i32, i32),
     /// the surface's place in the window
     origin: (i32, i32),
@@ -84,7 +85,10 @@ impl State {
         let window = self.window_of_surface(&root)?;
         // the pointer stands still in a lock, whatever else it last heard
         let at = match &self.lock {
-            Some(l) if l.locked && l.surface == surface => (l.at.0.into(), l.at.1.into()),
+            Some(l) if l.locked && l.surface == surface => (
+                f64::from(l.at.0) / self.scale,
+                f64::from(l.at.1) / self.scale,
+            ),
             _ => self.pointer.current_location().into(),
         };
         let (under, origin) = surface_under(&root, at.0, at.1);
@@ -156,7 +160,7 @@ impl State {
             window: wanted.window,
             conn,
             locked: wanted.locked,
-            at: (wanted.at.0 as i32, wanted.at.1 as i32),
+            at: (to_x(wanted.at.0, self.scale), to_x(wanted.at.1, self.scale)),
             origin: wanted.origin,
             hint: None,
         });
@@ -169,7 +173,8 @@ impl State {
         if lock.locked {
             lock.conn.unlock_pointer();
             if let Some(hint) = lock.hint {
-                let (x, y) = (hint.x as i32 + lock.origin.0, hint.y as i32 + lock.origin.1);
+                let x = to_x(hint.x + f64::from(lock.origin.0), self.scale);
+                let y = to_x(hint.y + f64::from(lock.origin.1), self.scale);
                 let inside = self.window_size(lock.window).is_some_and(|(w, h)| {
                     x >= 0 && y >= 0 && i64::from(x) < w.into() && i64::from(y) < h.into()
                 });
@@ -216,7 +221,7 @@ impl State {
             self,
             Some((surface, (f64::from(origin.0), f64::from(origin.1)).into())),
             &RelativeMotionEvent {
-                delta: delta.into(),
+                delta: (delta.0 / self.scale, delta.1 / self.scale).into(),
                 delta_unaccel: raw.into(),
                 utime: u64::from(time) * 1000,
             },

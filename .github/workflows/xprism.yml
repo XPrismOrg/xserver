@@ -78,6 +78,7 @@ jobs:
                 cargo --version
                 cargo build --locked --manifest-path wx11/Cargo.toml
                 cargo clippy --locked --manifest-path wx11/Cargo.toml -- -D warnings
+                cargo test --locked --manifest-path wx11/Cargo.toml
                 cargo fmt --manifest-path wx11/Cargo.toml --check
                 echo "WX11_REQUIRED=1" >> "$GITHUB_ENV"
 

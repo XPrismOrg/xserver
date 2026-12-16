@@ -88,6 +88,13 @@ wx11 --sandbox-per-app --sandbox-grant clipboard.read
   keyboard focus and end when it loses it, so a window manager's shortcuts
   always get you out. Confining is to the whole window, also if the client
   names a smaller region
+- scaling, for high resolution screens (`wp_fractional_scale_v1`,
+  `wp_viewporter`, `wl_output.scale`): WX11 takes the desktop's `Xft.dpi`
+  (144 is 1.5, in steps of a quarter) and follows it when it changes, or
+  `--scale N` (0.5 to 8). Clients that know fractional scales draw the
+  window's own pixels and stay sharp; others draw at the next whole scale
+  (or at 1) and WX11 resizes their picture. There is one scale for the
+  whole X screen, as X has one `Xft.dpi`
 - idle inhibit, for video players (`zwp_idle_inhibit_manager_v1`): the
   client's X connection holds off the X server's screen saver and DPMS
   while its window is there. Desktops that blank or lock the screen by a

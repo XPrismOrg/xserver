@@ -20,10 +20,11 @@
 mod guard;
 mod idle;
 mod lock;
+mod scale;
 mod touch;
 mod x;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::os::fd::AsFd as _;
 use std::sync::Arc;
@@ -69,6 +70,7 @@ use smithay::wayland::compositor::{
 use smithay::wayland::dmabuf::{
     get_dmabuf, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
 };
+use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
 use smithay::wayland::output::{OutputHandler, OutputManagerState};
 use smithay::wayland::pointer_constraints::PointerConstraintsState;
@@ -89,10 +91,12 @@ use smithay::wayland::shell::xdg::{
 };
 use smithay::wayland::shm::{with_buffer_contents, ShmHandler, ShmState};
 use smithay::wayland::socket::ListeningSocketSource;
+use smithay::wayland::viewporter::ViewporterState;
 use std::collections::VecDeque;
 use std::os::fd::OwnedFd;
 use x::Sel;
 
+use scale::View;
 use smithay::delegate_security_context;
 use smithay::wayland::security_context::{
     SecurityContext, SecurityContextHandler, SecurityContextListenerSource, SecurityContextState,
@@ -207,7 +211,10 @@ struct Toplevel {
     /// the connection of the client's that made the window
     x: Option<Rc<XSide>>,
     window: Option<u32>,
+    /// the size of the picture, in pixels
     size: (u32, u32),
+    /// the size of the window (another one until the client follows)
+    x_size: (u32, u32),
     /// the last frame, to repaint what X lost (Expose)
     pixels: Vec<u8>,
     /// or the pixmap of the dma-buf it showed last (pixels then empty)
@@ -326,6 +333,12 @@ pub struct State {
     /// where the pointer was last, for relative motion
     last_motion: Option<(u32, f64, f64)>,
     _pointer_constraints: PointerConstraintsState,
+    /// pixels for each unit of the clients (scale.rs)
+    scale: f64,
+    /// it comes from Xft.dpi, not --scale
+    follow_dpi: bool,
+    _fractional_scale: FractionalScaleManagerState,
+    _viewporter: ViewporterState,
     _relative_pointer: RelativePointerManagerState,
 }
 
@@ -377,6 +390,8 @@ impl CompositorHandler for State {
             return; // not (yet) part of anything shown
         };
 
+        let x_size = top.x_size;
+
         // the first commit of a toplevel asks for its configure
         let configured = with_states(&root, |states| {
             states
@@ -393,10 +408,11 @@ impl CompositorHandler for State {
         }
 
         let mut read = self.buffer_reader(&root);
-        let (picture, callbacks) = composite(&root, &mut read, true);
+        let fit = Some(x_size).filter(|s| *s != (0, 0));
+        let (picture, callbacks) = composite(&root, &mut read, true, self.scale, fit);
         match picture {
             Picture::Pixels((w, h, pixels, alpha)) => self.show_image(&id, w, h, pixels, alpha),
-            Picture::Dmabuf(buffer) => self.show_dmabuf(&id, &root, buffer),
+            Picture::Dmabuf(buffer, size) => self.show_dmabuf(&id, &root, buffer, size),
             Picture::None => self.hide(&id),
         }
         self.frame_done(callbacks);
@@ -407,8 +423,9 @@ impl CompositorHandler for State {
 enum Picture {
     None,
     Pixels(Image),
-    /// the root's dma-buf, alone (no subsurfaces): shown as it is
-    Dmabuf(WlBuffer),
+    /// the root's dma-buf, alone (no subsurfaces): shown as it is, in a
+    /// window of this size
+    Dmabuf(WlBuffer, (u32, u32)),
 }
 
 /// a root surface's dma-buf buffer while it is shown as a pixmap
@@ -467,9 +484,10 @@ fn dmabuf_formats(x: &XSide) -> Vec<Format> {
     formats
 }
 
-/// a surface's last committed pixels (width, height, BGRA rows, alpha)
+/// a surface's last committed pixels (width, height, BGRA rows, alpha), and
+/// the surface's size
 #[derive(Default)]
-struct SurfacePixels(RefCell<Option<Image>>);
+struct SurfacePixels(RefCell<Option<Image>>, Cell<Option<(i32, i32)>>);
 type Image = (u32, u32, Vec<u8>, bool);
 
 /// The picture of a surface tree: each surface's newly committed buffer
@@ -484,6 +502,8 @@ fn composite(
     root: &WlSurface,
     read: &mut dyn FnMut(&WlBuffer) -> Option<Image>,
     keep_dmabuf: bool,
+    scale: f64,
+    fit: Option<(u32, u32)>,
 ) -> (Picture, Vec<WlCallback>) {
     let mut layers: Vec<((i32, i32), WlSurface)> = Vec::new();
     let mut callbacks = Vec::new();
@@ -526,16 +546,8 @@ fn composite(
         },
         |_, _, _| true,
     );
-    let pixels_of = |surface: &WlSurface| {
-        with_states(surface, |states| {
-            states
-                .data_map
-                .get::<SurfacePixels>()
-                .and_then(|c| c.0.borrow().clone())
-        })
-    };
     // the root's dma-buf: shown alone, or read to be drawn under its
-    // subsurfaces (and from then on kept as pixels)
+    // subsurfaces or at another size (and from then on kept as pixels)
     let kept = with_states(root, |states| {
         states
             .data_map
@@ -543,8 +555,13 @@ fn composite(
             .and_then(|k| k.0.borrow().clone())
     });
     if let Some(b) = kept {
-        if layers.len() == 1 && keep_dmabuf {
-            return (Picture::Dmabuf(b), callbacks);
+        let pixels = get_dmabuf(&b).map_or((1, 1), |d| (d.width(), d.height()));
+        let view = with_states(root, |states| View::new(states, pixels));
+        if let Some(view) = view.filter(|v| v.is_exact(pixels, scale)) {
+            if layers.len() == 1 && keep_dmabuf {
+                let size = window_size(&view, scale, fit);
+                return (Picture::Dmabuf(b, size), callbacks);
+            }
         }
         let image = read(&b);
         with_states(root, |states| {
@@ -556,24 +573,64 @@ fn composite(
             }
         });
     }
-    let Some((w, h, base, alpha)) = pixels_of(root) else {
+    // what each surface shows; its size is kept for the input
+    let view_of = |surface: &WlSurface| {
+        with_states(surface, |states| {
+            let cache = states.data_map.get::<SurfacePixels>()?;
+            let buffer = cache.0.borrow().as_ref().map(|i| (i.0, i.1, i.3));
+            let view = buffer.and_then(|(w, h, _)| View::new(states, (w, h)));
+            cache.1.set(view.map(|v| v.size));
+            Some((view?, buffer?))
+        })
+    };
+    let Some((view, (bw, bh, alpha))) = view_of(root) else {
         return (Picture::None, callbacks);
     };
-    if layers.len() == 1 {
-        return (Picture::Pixels((w, h, base, alpha)), callbacks); // no subsurfaces
+    let (w, h) = window_size(&view, scale, fit);
+    // a viewport can make a huge surface of a few pixels: X windows have
+    // their limits, and so has the memory for them
+    let area = u64::from(w) * u64::from(h);
+    if w > 32767 || h > 32767 || area > MAX_AREA.max(u64::from(bw) * u64::from(bh)) {
+        return (Picture::None, callbacks);
+    }
+    if layers.len() == 1 && view.is_exact((bw, bh), scale) && (w, h) == (bw, bh) {
+        let image = with_states(root, |states| {
+            let cache = states.data_map.get::<SurfacePixels>()?;
+            let image = cache.0.borrow().clone();
+            image
+        });
+        return (image.map_or(Picture::None, Picture::Pixels), callbacks);
     }
     let mut out = vec![0u8; (w * h * 4) as usize];
-    for ((x, y), surface) in layers {
-        let layer = if &surface == root {
-            Some((w, h, base.clone(), alpha))
-        } else {
-            pixels_of(&surface)
+    for (at, surface) in layers {
+        let Some((view, _)) = view_of(&surface) else {
+            continue;
         };
-        if let Some((lw, lh, px, la)) = layer {
-            blend(&mut out, w, h, &px, lw, lh, x, y, la);
-        }
+        let at = (
+            scale::to_x(at.0.into(), scale),
+            scale::to_x(at.1.into(), scale),
+        );
+        with_states(&surface, |states| {
+            let cache = states.data_map.get::<SurfacePixels>();
+            if let Some(image) = cache.and_then(|c| c.0.borrow().clone()) {
+                scale::draw(&mut out, (w, h), &image, &view, at, scale);
+            }
+        });
     }
     (Picture::Pixels((w, h, out, alpha)), callbacks)
+}
+
+/// more pixels than this only for buffers that have them
+const MAX_AREA: u64 = 1 << 26;
+
+/// the window for a root surface: the one it has (fit), if the client was
+/// asked to fill that and did, or else its own size in pixels
+fn window_size(view: &View, scale: f64, fit: Option<(u32, u32)>) -> (u32, u32) {
+    if let Some(fit) = fit.filter(|f| scale::to_logical_size(*f, scale) == view.size) {
+        return fit;
+    }
+    let (w, h) = view.pixels(scale);
+    (w.min(u32::MAX.into()) as u32, h.min(u32::MAX.into()) as u32)
 }
 
 /// the surface of root's tree under x, y (root's coordinates) that takes
@@ -594,7 +651,7 @@ fn surface_under(root: &WlSurface, x: f64, y: f64) -> (WlSurface, (i32, i32)) {
             let size = states
                 .data_map
                 .get::<SurfacePixels>()
-                .and_then(|c| c.0.borrow().as_ref().map(|i| (i.0, i.1)));
+                .and_then(|c| c.1.get());
             let Some((w, h)) = size else {
                 return; // nothing shown: takes no input
             };
@@ -631,7 +688,10 @@ fn place_in_tree(
             .get::<SubsurfaceCachedState>()
             .current()
             .location;
-        (parent.0 + loc.x, parent.1 + loc.y)
+        (
+            parent.0.saturating_add(loc.x),
+            parent.1.saturating_add(loc.y),
+        )
     } else {
         parent
     }
@@ -747,7 +807,7 @@ impl State {
             return;
         }
         let mut read = self.buffer_reader(surface);
-        let (image, callbacks) = composite(surface, &mut read, false);
+        let (image, callbacks) = composite(surface, &mut read, false, self.scale, None);
         let image = match image {
             Picture::Pixels(i) => Some(i),
             _ => None,
@@ -786,8 +846,9 @@ impl State {
         let (px, py) = conn.root_position(parent);
         // the client chooses the offset; X positions are 16-bit
         let on_x = |v: i32| v.clamp(i16::MIN.into(), i16::MAX.into());
-        let x = on_x(px.saturating_add(geometry.loc.x));
-        let y = on_x(py.saturating_add(geometry.loc.y));
+        let at = |v: i32| scale::to_x(v.into(), self.scale);
+        let x = on_x(px.saturating_add(at(geometry.loc.x)));
+        let y = on_x(py.saturating_add(at(geometry.loc.y)));
         let popup = self.popups.get_mut(id).unwrap();
         let window = match popup.window {
             Some(win) => {
@@ -851,7 +912,11 @@ impl State {
         let (px, py) = conn.root_position(window);
         let (sw, sh) = conn.screen_size();
         // the screen, in the parent's coordinates
-        let screen = Rectangle::new((-px, -py).into(), (sw, sh).into());
+        let units = |v: i32| (f64::from(v) / self.scale).floor() as i32;
+        let screen = Rectangle::new(
+            (-units(px), -units(py)).into(),
+            (units(sw), units(sh)).into(),
+        );
         positioner.get_unconstrained_geometry(screen)
     }
 
@@ -907,6 +972,22 @@ impl State {
         true
     }
 
+    /// a toplevel's window has another size, by less than a unit of its
+    /// client: draw the picture it has for that
+    fn show_again(&mut self, window: u32) {
+        let Some(t) = self.toplevel_for_window(window) else {
+            return;
+        };
+        if t.pixmap.is_some() {
+            // (the pixmap covers it)
+            let (id, size) = (t.surface.wl_surface().id(), t.x_size);
+            self.toplevels.get_mut(&id).unwrap().size = size;
+            return self.repaint(window);
+        }
+        let surface = t.surface.wl_surface().clone();
+        self.commit(&surface);
+    }
+
     /// show a toplevel's picture (a window keeps the visual of its first)
     fn show_image(&mut self, id: &Id, w: u32, h: u32, pixels: Vec<u8>, alpha: bool) {
         let Some((conn, window)) = self.toplevel_window(id, w, h, alpha) else {
@@ -948,7 +1029,10 @@ impl State {
         });
         let window = match top.window {
             Some(win) => {
-                if top.size != (w, h) {
+                // (a frame of the old size does not undo what the window
+                // manager asked for meanwhile)
+                if top.size != (w, h) && top.x_size != (w, h) {
+                    top.x_size = (w, h);
                     conn.resize(win, w, h);
                 }
                 win
@@ -960,6 +1044,7 @@ impl State {
                 }
                 top.window = Some(win);
                 top.x = Some(conn.clone());
+                top.x_size = (w, h);
                 win
             }
         };
@@ -1074,11 +1159,12 @@ impl State {
     /// buffer goes back to the client when the X server is done with it
     /// (PresentIdle). An xrgb8888 buffer in a depth 32 window is read
     /// back instead (Present needs the window's depth).
-    fn show_dmabuf(&mut self, id: &Id, root: &WlSurface, buffer: WlBuffer) {
+    fn show_dmabuf(&mut self, id: &Id, root: &WlSurface, buffer: WlBuffer, size: (u32, u32)) {
         let Ok(dmabuf) = get_dmabuf(&buffer).cloned() else {
             return;
         };
-        let (Some(depth), w, h) = (dmabuf_depth(&dmabuf), dmabuf.width(), dmabuf.height()) else {
+        let (w, h) = size;
+        let Some(depth) = dmabuf_depth(&dmabuf) else {
             buffer.release();
             return;
         };
@@ -1103,7 +1189,10 @@ impl State {
         let Some(pixmap) = pixmap else {
             // read back and copy, as for shm
             let mut read = self.buffer_reader(root);
-            if let Some((w, h, pixels, _)) = read(&buffer) {
+            if let Some((bw, bh, all, _)) = read(&buffer) {
+                // (the window can be a little smaller)
+                let mut pixels = vec![0; (w * h * 4) as usize];
+                blend(&mut pixels, w, h, &all, bw, bh, 0, 0, false);
                 conn.put_image(window, w, h, &pixels);
                 let top = self.toplevels.get_mut(id).unwrap();
                 top.pixels = pixels;
@@ -1274,6 +1363,7 @@ impl State {
                 conn.destroy_window(win);
                 // the next window is a new one
                 top.size = (0, 0);
+                top.x_size = (0, 0);
                 if self.cursor_window == Some(win) {
                     self.cursor_window = None;
                 }
@@ -1335,9 +1425,10 @@ impl State {
             .surface_for_window(window)
             .filter(|_| inside)
             .map(|root| {
-                let (s, (ox, oy)) = surface_under(&root, x, y);
+                let (s, (ox, oy)) = surface_under(&root, x / self.scale, y / self.scale);
                 (s, (ox as f64, oy as f64).into())
             });
+        let (x, y) = (x / self.scale, y / self.scale);
         let entered = focus.is_some() && self.cursor_window != Some(window);
         if focus.is_some() {
             self.cursor_window = Some(window);
@@ -1385,7 +1476,7 @@ impl State {
                         .map_or((0, 0), |h| (h.x, h.y))
                 });
                 let mut read = self.buffer_reader(&surface);
-                let (picture, callbacks) = composite(&surface, &mut read, true);
+                let (picture, callbacks) = composite(&surface, &mut read, true, self.scale, None);
                 if let Picture::Pixels((w, h, mut pixels, alpha)) = picture {
                     // cursors are small; a huge one is not shown
                     if w <= 512 && h <= 512 {
@@ -1393,7 +1484,10 @@ impl State {
                             pixels.iter_mut().skip(3).step_by(4).for_each(|a| *a = 0xff);
                         }
                         let (w, h) = (w as u16, h as u16);
-                        let hot = |v: i32, max: u16| v.clamp(0, i32::from(max) - 1) as u16;
+                        let hot = |v: i32, max: u16| {
+                            let v = scale::to_x(v.into(), self.scale);
+                            v.clamp(0, i32::from(max) - 1) as u16
+                        };
                         conn.set_cursor(window, Some((w, h, &pixels, hot(hx, w), hot(hy, h))));
                     }
                 }
@@ -1509,6 +1603,11 @@ impl State {
                     }
                 }
                 x::Event::Focus(win, focused) => self.keyboard_focus(win, focused),
+                x::Event::ResourcesChanged => {
+                    if self.follow_dpi {
+                        self.set_scale(scale::from_dpi(conn.xft_dpi().unwrap_or(96.0)));
+                    }
+                }
                 x::Event::PresentIdle(pixmap) => self.present_idle(conn, pixmap),
                 x::Event::Key(win, code, pressed, time) => self.key(win, code, pressed, time),
                 // a locked pointer stays where it is, for the client
@@ -1618,13 +1717,24 @@ impl State {
                     }
                 }
                 x::Event::Resized(win, w, h) => {
-                    if let Some(t) = self.toplevel_for_window(win) {
-                        if t.size != (w, h) {
-                            t.surface.with_pending_state(|s| {
-                                s.size = Some((w as i32, h as i32).into());
-                            });
-                            t.surface.send_pending_configure();
-                        }
+                    let scale = self.scale;
+                    let Some(t) = self
+                        .toplevels
+                        .values_mut()
+                        .find(|t| t.window == Some(win) && t.x_size != (w, h))
+                    else {
+                        return;
+                    };
+                    let before = scale::to_logical_size(t.x_size, scale);
+                    let size = scale::to_logical_size((w, h), scale);
+                    t.x_size = (w, h);
+                    if size != before {
+                        t.surface.with_pending_state(|s| s.size = Some(size.into()));
+                        t.surface.send_pending_configure();
+                    } else {
+                        // the client has nothing to change: show its
+                        // picture in the new size
+                        self.show_again(win);
                     }
                 }
             }
@@ -2232,6 +2342,7 @@ impl State {
         let mut location = (rx as f64, ry as f64);
         if let Some((w, root)) = &ours {
             if let Some((lx, ly)) = conn.root_to_window(*w, rx, ry) {
+                let (lx, ly) = (lx / self.scale, ly / self.scale);
                 let (s, (ox, oy)) = surface_under(root, lx, ly);
                 focus = Some((s, (ox as f64, oy as f64).into()));
                 location = (lx, ly);
@@ -2733,6 +2844,7 @@ impl XdgShellHandler for State {
                 surface,
                 window: None,
                 size: (0, 0),
+                x_size: (0, 0),
                 pixels: Vec::new(),
                 pixmap: None,
                 x: None,
@@ -2930,7 +3042,7 @@ impl SecurityContextHandler for State {
 fn usage() -> ! {
     eprintln!(
         "usage: wx11 [--display DISPLAY] [--socket NAME] [--sandbox-display DISPLAY]\n\
-         [--sandbox-per-app [--sandbox-grant CAP,...]]\n\
+         [--sandbox-per-app [--sandbox-grant CAP,...]] [--scale N]\n\
          \n\
          Shows the windows of Wayland applications as X11 windows on the X\n\
          server DISPLAY (default: $DISPLAY). Listens on the Wayland socket NAME\n\
@@ -2938,7 +3050,9 @@ fn usage() -> ! {
          WAYLAND_DISPLAY=NAME once it accepts clients. Each Wayland client gets\n\
          an X connection of its own; clients of a sandbox (wp_security_context_v1)\n\
          connect to the sandbox display instead, e.g. an XPrism namespace socket,\n\
-         or with --sandbox-per-app get a namespace for each application."
+         or with --sandbox-per-app get a namespace for each application.\n\
+         --scale shows everything N times as large (0.5 to 8, e.g. 1.5);\n\
+         by default that follows the desktop's Xft.dpi."
     );
     std::process::exit(2);
 }
@@ -2948,6 +3062,7 @@ fn main() {
     let mut socket_name: Option<String> = None;
     let mut sandbox_display: Option<String> = None;
     let mut per_app = false;
+    let mut scale: Option<f64> = None;
     let mut sandbox_grants: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -2955,6 +3070,10 @@ fn main() {
             "--display" | "-d" => display_name = Some(args.next().unwrap_or_else(|| usage())),
             "--socket" | "-s" => socket_name = Some(args.next().unwrap_or_else(|| usage())),
             "--sandbox-display" => sandbox_display = Some(args.next().unwrap_or_else(|| usage())),
+            "--scale" => {
+                let n = args.next().and_then(|a| scale::parse(&a));
+                scale = Some(n.unwrap_or_else(|| usage()));
+            }
             "--sandbox-per-app" => per_app = true,
             "--sandbox-grant" => sandbox_grants = Some(args.next().unwrap_or_else(|| usage())),
             "--help" | "-h" => usage(),
@@ -2979,6 +3098,9 @@ fn main() {
             std::process::exit(1);
         }
     };
+
+    let follow_dpi = scale.is_none();
+    let scale = scale.unwrap_or_else(|| scale::from_dpi(x.xft_dpi().unwrap_or(96.0)));
 
     let mut event_loop: EventLoop<State> = EventLoop::try_new().expect("event loop");
     let display: Display<State> = Display::new().expect("wayland display");
@@ -3071,11 +3193,15 @@ fn main() {
     output.change_current_state(
         Some(mode),
         Some(smithay::utils::Transform::Normal),
-        Some(Scale::Integer(1)),
+        Some(Scale::Fractional(scale)),
         Some((0, 0).into()),
     );
     output.set_preferred(mode);
     let mut state = State {
+        scale,
+        follow_dpi,
+        _fractional_scale: FractionalScaleManagerState::new::<State>(&dh),
+        _viewporter: ViewporterState::new::<State>(&dh),
         output,
         _output_manager: output_manager,
         seat_state,

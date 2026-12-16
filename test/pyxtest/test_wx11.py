@@ -1990,6 +1990,157 @@ class TestIdleInhibit:
         assert self._wait_on(conn, 5), "the screen saver does not come back"
 
 
+class TestScale:
+    """wp_fractional_scale_v1, wp_viewporter and wl_output.scale: Wayland
+    clients have their own units, X has pixels"""
+
+    @pytest.fixture
+    def xserver_dpi(self, xserver):
+        conn = RawX11Connection(xserver.display_num)    # kept: no server reset
+        return lambda dpi: _set_dpi(conn, dpi)
+
+    @pytest.fixture
+    def scaled(self, xserver, xserver_dpi, request):
+        """wx11 started on a desktop of 144 dpi: 1.5"""
+        xserver_dpi(144)
+        return request.getfixturevalue("client")
+
+    def _start(self, xserver, client, title, *args):
+        c, win = _shown(xserver, client, title, *args)
+        return c, win, RawX11Connection(xserver.display_num)
+
+    def test_nothing_changes_without_a_dpi(self, xserver, client):
+        c, win, conn = self._start(xserver, client, "plain", "--fractional")
+        c.wait_for("output scale 1")
+        c.wait_for("scale 120")
+        assert _geometry(conn, win) == (64, 48)
+
+    def test_client_draws_the_windows_pixels(self, xserver, scaled):
+        c = scaled("--title", "sharp", "--fractional", "--checker")
+        c.wait_for("output scale 2")        # rounded up, for the others
+        c.wait_for("scale 180")
+        c.wait_for("drawn 64 48")
+        conn = RawX11Connection(xserver.display_num)
+        win = _window_named(conn, "sharp")
+        assert _geometry(conn, win) == (96, 72)
+        # every pixel as the client drew it, not a resampled blend
+        _wait_pixel(conn, win, 94, 70, 0xff0000)
+        for x, y in [(0, 0), (1, 0), (0, 1), (47, 33), (94, 71), (95, 71)]:
+            want = 0 if (x + y) % 2 else 0xff0000
+            assert _pixel(conn, win, x, y) == want, (x, y)
+
+    @pytest.mark.parametrize("buffer_scale", [1, 2, 3])
+    def test_other_clients_are_resampled(self, xserver, scaled, buffer_scale):
+        c, win, conn = self._start(xserver, scaled, "old", "--buffer-scale", str(buffer_scale))
+        assert _geometry(conn, win) == (96, 72)
+        assert _wait_pixel(conn, win, 95, 71, 0xff0000) == 0xff0000
+        assert _pixel(conn, win, 0, 0) == 0xff0000
+
+    @pytest.mark.parametrize("w,h", [(150, 120), (151, 121), (152, 122), (100, 101)])
+    @pytest.mark.parametrize("how", [["--fractional"], ["--buffer-scale", "2"]])
+    def test_window_keeps_the_size_the_wm_gave_it(self, xserver, scaled, w, h, how):
+        c, win, conn = self._start(xserver, scaled, "odd", *how)
+        _resize(conn, win, w, h)
+        lw, lh = -(-w * 2 // 3), -(-h * 2 // 3)         # covers the window
+        c.wait_for(f"configure {lw} {lh}")
+        c.wait_for(f"drawn {lw} {lh}")
+        assert _wait_pixel(conn, win, w - 1, h - 1, 0xff0000) == 0xff0000
+        assert _geometry(conn, win) == (w, h)
+        assert not [line for line in c.heard(0.3) if line.startswith("configure")]
+
+    def test_one_pixel_more_is_no_new_size_for_the_client(self, xserver, scaled):
+        c, win, conn = self._start(xserver, scaled, "nudge", "--fractional")
+        _resize(conn, win, 151, 120)                    # 100.7 x 80
+        c.wait_for("drawn 101 80")
+        _wait_pixel(conn, win, 150, 119, 0xff0000)
+        _resize(conn, win, 149, 119)                    # 99.3 x 79.3
+        c.wait_for("drawn 100 80")
+        assert _wait_pixel(conn, win, 148, 118, 0xff0000) == 0xff0000
+        c.heard(0.3)
+        _resize(conn, win, 150, 120)                    # 100 x 80: the same
+        assert _wait_pixel(conn, win, 149, 119, 0xff0000) == 0xff0000
+        assert not [line for line in c.heard(0.3) if line.startswith("configure")]
+        assert _geometry(conn, win) == (150, 120)
+
+    def test_pointer_is_in_the_clients_units(self, xserver, scaled):
+        c, _win, _conn = self._start(xserver, scaled, "point", "--fractional",
+                                     "--subsurface", "20x10+30+20")
+        inp = Input(xserver)
+        inp.fake(MOTION_NOTIFY, x=15, y=30)
+        c.wait_for("pointer enter 10 20")
+        inp.fake(MOTION_NOTIFY, x=48, y=33)             # 32, 22
+        c.wait_for("pointer enter sub 2 2")
+        inp.fake(MOTION_NOTIFY, x=93, y=69)             # beyond 64 x 48 pixels
+        c.wait_for("pointer enter 62 46")
+
+    def test_subsurface_place(self, xserver, scaled):
+        _c, win, conn = self._start(xserver, scaled, "sub", "--fractional", "--subsurface",
+                                    "20x10+30+20", "--sub-color", "00ff00")
+        assert _geometry(conn, win) == (96, 72)
+        assert _wait_pixel(conn, win, 45, 30, 0x00ff00) == 0x00ff00
+        assert _pixel(conn, win, 74, 44) == 0x00ff00    # its last pixel
+        for x, y in [(44, 30), (45, 29), (75, 44), (74, 45)]:
+            assert _pixel(conn, win, x, y) == 0xff0000, (x, y)
+
+    def test_popup_place(self, xserver, scaled):
+        c, host, conn = self._start(xserver, scaled, "menu", "--fractional", "--popup", "30x20+10+6",
+                                    "--popup-color", "00ffff")
+        c.wait_for("popup configure 10 6 30 20")
+        c.wait_for("popup drawn")
+        popup = _popup_window(conn, host)
+        assert _place(conn, popup) == (15, 9, 45, 30)
+        assert _wait_pixel(conn, popup, 44, 29, 0x00ffff) == 0x00ffff
+
+    def test_popup_slides_at_the_screens_edge(self, xserver, scaled):
+        c, host, conn = self._start(xserver, scaled, "edge")
+        c.stop()
+        sw, sh = _geometry(conn, conn.root_window)
+        at = f"30x20+{int(sw / 1.5) - 10}+6"
+        c, host, conn = self._start(xserver, scaled, "edge 2", "--popup", at, "--popup-slide")
+        c.wait_for("popup drawn")
+        x, _y, w, _h = _place(conn, _popup_window(conn, host))
+        assert w == 45 and sw - 2 <= x + w <= sw
+
+    def test_locked_pointer(self, xserver, scaled):
+        c, win, _conn = self._start(xserver, scaled, "game", "--fractional", "--lock", "--hint", "20,10")
+        inp = Input(xserver)
+        inp.focus(win)
+        c.wait_for("keyboard enter")
+        inp.fake(MOTION_NOTIFY, x=90, y=60)
+        c.wait_for("locked")
+        inp.fake(MOTION_NOTIFY, 1, 30, -15)
+        c.wait_for("relative 20 -10 30 -15")
+        inp.key(X_KEY_A)
+        TestPointerLock()._wait_pointer(inp, (30, 15))
+
+    def test_desktop_changes_its_scale(self, xserver, client, xserver_dpi):
+        c, win, conn = self._start(xserver, client, "live", "--fractional")
+        c.wait_for("scale 120")
+        _resize(conn, win, 120, 90)
+        c.wait_for("drawn 120 90")
+        xserver_dpi(192)
+        c.wait_for("output scale 2")
+        c.wait_for("configure 60 45")       # as many pixels as before
+        c.wait_for("drawn 60 45")
+        assert _geometry(conn, win) == (120, 90)
+        xserver_dpi(None)
+        c.wait_for("drawn 120 90")
+        assert _geometry(conn, win) == (120, 90)
+
+
+def _set_dpi(conn, dpi):
+    text = b"" if dpi is None else b"*foo:\tbar\nXft.dpi:\t%d\nXft.hinting:\t1\n" % dpi
+    body = text + b"\0" * (-len(text) % 4)
+    conn.send_request(struct.pack("<BBHIIIBxxxI", 18, 0, 6 + len(body) // 4, conn.root_window,
+                                  23, 31, 8, len(text)) + body)     # RESOURCE_MANAGER, STRING
+    _geometry(conn, conn.root_window)       # done
+
+
+def _resize(conn, win, w, h):
+    conn.send_request(struct.pack("<BxHIHxxII", X_CONFIGURE_WINDOW, 5, win,
+                                  CW_WIDTH | CW_HEIGHT, w, h))
+
+
 class RawWayland:
     """a Wayland client that sends what a library would not (test/fuzz/wlfuzz.py)"""
 
