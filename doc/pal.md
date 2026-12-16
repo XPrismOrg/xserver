@@ -29,6 +29,7 @@ module selects libseat when the dependency is available.
 | Process command line | FreeBSD and DragonFly BSD share a backend. OpenBSD has its own backend. Linux uses procfs. Meson selects the corresponding source in [os/pal/meson.build](../os/pal/meson.build). |
 | Process classification | The Linux backend recognizes Flatpak and Snap cgroups. [Xnamespace](Xnamespace.md) uses these hints for fallback confinement of unlabeled clients. |
 | Device enumeration | The [udev backend](../os/pal/linux/devices.c) reports seat membership, boot-display information, and hotplug. The [generic backend](../os/pal/generic/devices.c) enumerates DRM and input device nodes and returns `-ENOTSUP` for monitoring. |
+| Xorg hotplug | Linux, FreeBSD and DragonFly BSD use [config/udev.c](../config/udev.c), on the BSDs through libudev-devd. On OpenBSD and NetBSD, [config/wscons.c](../config/wscons.c) opens the kernel's multiplexers `/dev/wskbd` and `/dev/wsmouse`, so keyboards and mice can come and go. Touchscreens and touchpads get a device of their own only if they are there when the server starts; one plugged in later acts as a mouse. |
 
 ## Development
 

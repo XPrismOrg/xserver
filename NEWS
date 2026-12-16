@@ -1,3 +1,14 @@
+### xprism-xserver 26.12.05
+
+security: wide dashed lines could crash the server, hang it or use up the memory; the widest ones are up to a hundred times faster
+security: wx11: one Wayland client could crash or hang WX11 for all of them
+wx11: fractional scaling (wp_fractional_scale_v1, wp_viewporter) from the desktop's Xft.dpi, or with --scale
+wx11: input methods such as fcitx5 and ibus (zwp_text_input_v3, through XIM)
+wx11: pointer lock, confinement and relative motion, for games
+wx11: idle inhibit: video players keep the screen on
+wx11: buffer scale and transform of Wayland surfaces are no longer ignored
+tests: a protocol fuzzer for WX11 (test/fuzz/wlfuzz.py); CI runs it on every push
+
 ### xprism-xserver 26.12.04
 
 security: a client could crash the server with a cursor without a mask, or hang it with a SYNC alarm far away from its counter's value
