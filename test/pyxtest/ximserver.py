@@ -46,7 +46,9 @@ class XimServer:
         self.c.send_request(struct.pack("<BxH3I", 22, 4, self.win, me, 0))          # SetSelectionOwner
         self.c.send_request(struct.pack("<BBHIIIBxxxII", 18, 2, 7, self.c.root_window, servers, 4,
                                         32, 1, me))                                 # ChangeProperty, append
-        self.c.intern_atom("STRING")
+        # until it is so; clients may connect at once (intern_atom() would
+        # take that for its reply)
+        self._reply(self.c.send_request(struct.pack("<BxH", 43, 1)))                # GetInputFocus
         self.lock, self.thread = threading.RLock(), None
 
     # -- for tests: in a thread
@@ -107,10 +109,7 @@ class XimServer:
             if form == 32:
                 length, prop = struct.unpack_from("<II", data)
                 seq = self.c.send_request(struct.pack("<BBHIIIII", 20, 1, 6, win, prop, 0, 0, length))
-                while (g := self.c.recv_response(timeout=5)) is not None:
-                    if getattr(g, "response_type", 0) == 1 and g.sequence == seq:
-                        break
-                    self.waiting.append(g)
+                g = self._reply(seq)
                 if g is None:
                     return
                 n = struct.unpack_from("<I", g.data, 16)[0]
@@ -121,6 +120,14 @@ class XimServer:
                     break
                 self._message(win, opcode, data[4:4 + length * 4])
                 data = data[4 + length * 4:]
+
+    def _reply(self, seq):
+        """the reply to a request, or None; events before it are kept"""
+        while (r := self.c.recv_response(timeout=5)) is not None:
+            if getattr(r, "response_type", 0) == 1 and r.sequence == seq:
+                break
+            self.waiting.append(r)
+        return r
 
     def _window(self):
         """(create_window() of the connection drops the events that come)"""
