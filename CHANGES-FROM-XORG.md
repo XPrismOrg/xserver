@@ -188,6 +188,11 @@ manager (b94a78f6d and following):
 - clipboard and primary selection between Wayland and X applications,
   including large transfers;
 - transparency (ARGB windows);
+- fractional scaling, following `Xft.dpi` or `--scale` (b23203e29);
+- input methods (fcitx5, ibus) for Chinese, Japanese, Korean and others,
+  through XIM (7cb08321f);
+- pointer lock, confinement and relative motion for games (3a2e04e0e);
+- idle inhibit for video players (8ff158772);
 - one X connection per Wayland application, so XPrism's capabilities
   apply to each; sandboxed applications (`wp_security_context_v1`) are
   placed in a namespace.
@@ -314,6 +319,7 @@ X.Org Server:
 | SYNC | An alarm far away from its counter's value hung the server | 80cd6a258 |
 | RENDER | `SetPictureFilter` used the raw length of big or byte-swapped requests: heap overflow | 80cd6a258 |
 | fb, mi | `CopyArea` with sizes near 65535 read outside the pixmap | f71fefebc |
+| mi | Wide dashed lines overflowed the heap, took minutes or used up the memory with large coordinates | e394a418f |
 | XKB | `SetMap` read past the request; event selections of clients that had left were used | a76e589a1 |
 | XKB | Copying a keymap whose last key code is below 127 overflowed the heap | 664b5257f |
 | XKB | Geometry texts and logos leaked with each keymap copy | d4a433838 |

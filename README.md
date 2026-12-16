@@ -37,7 +37,7 @@ adds the features below. [CHANGES-FROM-XORG.md](CHANGES-FROM-XORG.md)
 lists every difference from the X.Org Server, including what was
 removed.
 
-The current version is **26.12.04**. Versions are `YY.MM.NN`, the NNth
+The current version is **26.12.05**. Versions are `YY.MM.NN`, the NNth
 release of that month, with `.PP` added for patch releases (`26.11.01.01`).
 
 ## Screenshots
@@ -116,7 +116,9 @@ bypasses XPrism's namespace checks. See
 managed by any X11 window manager: toplevels (with maximize, fullscreen
 and their own title bars), popups, subsurfaces, keyboard, pointer and
 cursors, the clipboard and primary selection in any type,
-drag and drop from X applications, transparency. Each Wayland
+drag and drop from X applications, transparency, fractional scaling,
+input methods such as fcitx5 and ibus, pointer lock for games, and
+keeping the screen on for video players. Each Wayland
 application gets an X connection of its own, so XPrism's permissions
 apply to it like to any X client, and sandboxed ones (via
 `wp_security_context_v1`) land in a namespace.
@@ -232,7 +234,7 @@ __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia glxinfo -B
 
 ## Status
 
-The current version is **26.12.04**.
+The current version is **26.12.05**.
 
 Every push is built and tested in CI. On Linux this is the full test
 suite: XPrism's own tests,
