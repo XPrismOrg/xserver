@@ -123,12 +123,13 @@ HasFocus(WindowPtr win)
 }
 
 /**
- * Return the window the device dev is currently on.
+ * Return the window the device dev is currently on. NULL if there is no
+ * device: a disabled master keyboard has no paired pointer.
  */
 static WindowPtr
 PointerWin(DeviceIntPtr dev)
 {
-    return PointerWindows[dev->id];
+    return dev ? PointerWindows[dev->id] : NULL;
 }
 
 /**
@@ -1219,7 +1220,7 @@ static BOOL
 HasOtherPointer(WindowPtr win, DeviceIntPtr exclude)
 {
     for (int i = 0; i < MAXDEVICES; i++)
-        if (i != exclude->id && PointerWindows[i] == win)
+        if (!(exclude && i == exclude->id) && PointerWindows[i] == win)
             return TRUE;
 
     return FALSE;
@@ -1557,6 +1558,14 @@ DoFocusEvents(DeviceIntPtr pDev, WindowPtr from, WindowPtr to, int mode)
 
     if (from == to && mode != NotifyGrab && mode != NotifyUngrab)
         return;
+
+    if (!pDev->spriteInfo->sprite) {
+        /* a disabled master keyboard: no pointer to go by, and nobody gets
+           its events. Only remember where the focus is. */
+        SetFocusOut(pDev);
+        SetFocusIn(pDev, to);
+        return;
+    }
 
     CoreFocusEvents(pDev, from, to, mode);
     DeviceFocusEvents(pDev, from, to, mode);

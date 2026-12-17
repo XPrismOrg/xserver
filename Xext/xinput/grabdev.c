@@ -100,6 +100,12 @@ ProcXGrabDevice(ClientPtr client)
                                  X_GrabDevice)) != Success)
         return rc;
 
+    /* as ProcXIGrabDevice(): a master that is switched off has no sprite */
+    if (!dev->enabled) {
+        reply.status = AlreadyGrabbed;
+        return X_SEND_REPLY_SIMPLE(client, reply);
+    }
+
     mask.xi = tmp[stuff->deviceid].mask;
 
     rc = GrabDevice(client, dev, stuff->other_devices_mode,
