@@ -78,6 +78,7 @@ SOFTWARE.
 #include "os/Xtrans.h"
 #include <X11/Xmd.h>
 #include <errno.h>
+#include <limits.h>
 #if !defined(WIN32)
 #include <sys/uio.h>
 #endif
@@ -760,9 +761,12 @@ OutputBufferMakeRoomAndFlush(ClientPtr who, OsCommPtr oc, const void* extra_buf,
 
     /* still not enough */
     /* try to resize the buffer */
-    const int newsize = oco->count + (((needed / BUFSIZE)+1)*BUFSIZE);
+    const size_t newsize = oco->count + (((needed / BUFSIZE)+1)*BUFSIZE);
 
-    xrealloc_result resize = xrealloczero(oco->buf, oco->size, newsize);
+    /* the sizes are kept as int */
+    xrealloc_result resize = { 0 };
+    if (newsize <= INT_MAX)
+        resize = xrealloczero(oco->buf, oco->size, newsize);
     if (!resize.success) {
         AbortClient(who);
         dixMarkClientException(who);
@@ -895,7 +899,7 @@ dixWriteToClient(ClientPtr who, int count, const void *__buf)
 
     ConnectionOutputPtr oco = oc->output;
 
-    if ((oco->count == 0 && who->local) || oco->count + count + padBytes > oco->size) {
+    if ((oco->count == 0 && who->local) || (size_t) oco->count + count + padBytes > oco->size) {
         output_pending_clear(who);
         if (!any_output_pending()) {
             CriticalOutputPending = FALSE;
@@ -959,12 +963,18 @@ WriteToClient(ClientPtr who, int count, const void *buf)
 int
 FlushClient(ClientPtr who, OsCommPtr oc)
 {
+    /* The callback may write to this same client (RECORD does), which can
+     * flush it, replace its buffer or close its connection: look at those
+     * only afterwards. */
+    if (FlushCallback && oc->trans_conn && oc->output && oc->output->count)
+        CallCallbacks(&FlushCallback, who);
+
     ConnectionOutputPtr oco = oc->output;
     XtransConnInfo trans_conn = oc->trans_conn;
 
     /* if no output buffer, then nothing to do */
     if (!oco)
-	return 0;
+        return trans_conn ? 0 : -1;
 
     if (!trans_conn) {
         /* uh, transport not connected ? can only kill the client :( */
@@ -977,9 +987,6 @@ FlushClient(ClientPtr who, OsCommPtr oc)
     /* do nothing if we haven't anything to write */
     if (!notWritten)
         return 0;
-
-    if (FlushCallback)
-        CallCallbacks(&FlushCallback, who);
 
     size_t todo = notWritten; /* trying to write that much this time */
     while (notWritten) {
