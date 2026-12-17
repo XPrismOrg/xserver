@@ -2219,7 +2219,9 @@ miComputeArcs(xArc * parcs, int narcs, GCPtr pGC)
                 iphase = iphaseStart;
                 dashRemaining = dashRemainingStart;
             }
-            nextk = arcs[iphase].narcs;
+            /* only LineDoubleDash has arcs[1] */
+            if (iphase == 0 || isDoubleDash)
+                nextk = arcs[iphase].narcs;
             if (nexti == start) {
                 nextk = 0;
                 iDash = iDashStart;
