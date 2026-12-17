@@ -697,15 +697,25 @@ RecordADeliveredEventOrError(CallbackListPtr *pcbl, void *nulldata,
                     xEvent swappedEvent;
                     xEvent *pEvToRecord = pev;
 
-                    if (pClient->swapped) {
-                        (*EventSwapVector[pev->u.u.type & 0177])
-                            (pev, &swappedEvent);
-                        pEvToRecord = &swappedEvent;
+                    xEvent *longEvent = NULL;
 
+                    if (pClient->swapped) {
+                        /* generic events can be longer than an xEvent, and
+                         * are swapped whole */
+                        if ((pev->u.u.type & 0177) == GenericEvent) {
+                            longEvent = calloc(1, sizeof(xEvent) +
+                                (size_t) ((xGenericEvent *) pev)->length * 4);
+                            if (!longEvent)
+                                continue;
+                        }
+                        pEvToRecord = longEvent ? longEvent : &swappedEvent;
+                        (*EventSwapVector[pev->u.u.type & 0177])
+                            (pev, pEvToRecord);
                     }
                     RecordAProtocolElement(pContext, pClient,
                                            XRecordFromServer, pEvToRecord,
                                            SIZEOF(xEvent), 0, 0);
+                    free(longEvent);
                 }
             }                   /* end for each event */
         }                       /* end this client is on this context */
