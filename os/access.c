@@ -1069,6 +1069,10 @@ ComputeLocalClient(ClientPtr client)
          */
         char *tok = strtok(cmd, ":");
 
+        if (!tok) {             /* empty or all-':' command name */
+            free(cmd);
+            return TRUE;
+        }
 #ifndef WIN32
         bool ret = strcmp(basename(tok), "ssh") != 0;
 #else
