@@ -32,6 +32,7 @@
 #include <X11/extensions/renderproto.h>
 #include <X11/Xfuncproto.h>
 
+#include "dix/capability_priv.h"
 #include "dix/colormap_priv.h"
 #include "dix/cursor_priv.h"
 #include "dix/dix_priv.h"
@@ -494,6 +495,107 @@ PictOpValid(CARD8 op)
     return FALSE;
 }
 
+/*
+ * The drivers read a window source straight from the pixmap behind it, which
+ * is normally the whole screen: coordinates outside the window, or parts of it
+ * that are covered, read other clients' windows. GetImage and CopyArea refuse
+ * or clip those. For a client that may not read the screen, replace such a
+ * source by a copy of what the window itself shows; the rest is transparent.
+ *
+ * x, y, width and height are the part that is read; width 0 if not known.
+ * *ppCopy is the copy, to be freed with FreePicture(), or NULL if pPicture can
+ * be used as it is.
+ */
+static int
+CopyWindowSource(ClientPtr client, PicturePtr pPicture, int x, int y,
+                 int width, int height, PicturePtr *ppCopy)
+{
+    *ppCopy = NULL;
+    if (!pPicture || !pPicture->pDrawable ||
+        pPicture->pDrawable->type != DRAWABLE_WINDOW || XpCapMayReadScreen(client))
+        return Success;
+
+    WindowPtr pWin = (WindowPtr) pPicture->pDrawable;
+    DrawablePtr pDraw = &pWin->drawable;
+    ScreenPtr pScreen = pDraw->pScreen;
+    Bool inferiors = !XpCapHasForeignInferior(client, pWin);
+
+    /* the usual case: all of it is visible */
+    if (pWin->viewable && width > 0 && height > 0 && !pPicture->transform &&
+        pPicture->filter != PictFilterConvolution && x >= 0 && y >= 0 &&
+        x + width <= pDraw->width && y + height <= pDraw->height &&
+        pDraw->x + x + width <= MAXSHORT && pDraw->y + y + height <= MAXSHORT) {
+        BoxRec box = {
+            .x1 = pDraw->x + x, .y1 = pDraw->y + y,
+            .x2 = pDraw->x + x + width, .y2 = pDraw->y + y + height,
+        };
+        if (RegionContainsRect(inferiors ? &pWin->borderClip : &pWin->clipList,
+                               &box) == rgnIN)
+            return Success;
+    }
+
+    PixmapPtr pPixmap = (*pScreen->CreatePixmap) (pScreen, pDraw->width, pDraw->height,
+                                                  pDraw->depth, 0);
+    if (!pPixmap)
+        return BadAlloc;
+
+    GCPtr pGC = GetScratchGC(pDraw->depth, pScreen);
+    if (!pGC) {
+        dixDestroyPixmap(pPixmap, 0);
+        return BadAlloc;
+    }
+    ChangeGCVal vals[] = {
+        { .val = 0 },
+        { .val = inferiors ? IncludeInferiors : ClipByChildren },
+    };
+    xRectangle all = { 0, 0, pDraw->width, pDraw->height };
+    ChangeGC(NULL, pGC, GCForeground | GCSubwindowMode, vals);
+    ValidateGC(&pPixmap->drawable, pGC);
+    (*pGC->ops->PolyFillRect) (&pPixmap->drawable, pGC, 1, &all);
+    if (pWin->viewable) {
+        /* clips to the visible part of the window */
+        RegionPtr pExposed = (*pGC->ops->CopyArea) (pDraw, &pPixmap->drawable, pGC,
+                                                    0, 0, pDraw->width, pDraw->height,
+                                                    0, 0);
+        if (pExposed)
+            RegionDestroy(pExposed);
+    }
+    FreeScratchGC(pGC);
+
+    int rc;
+    PicturePtr pCopy = CreatePicture(0, &pPixmap->drawable, pPicture->pFormat,
+                                     0, NULL, serverClient, &rc);
+    dixDestroyPixmap(pPixmap, 0);       /* the picture holds it now */
+    if (!pCopy)
+        return rc;
+
+    pCopy->repeat = pPicture->repeat;
+    pCopy->repeatType = pPicture->repeatType;
+    pCopy->componentAlpha = pPicture->componentAlpha;
+    pCopy->alphaOrigin = pPicture->alphaOrigin;
+    pCopy->alphaMap = pPicture->alphaMap;
+    if (pCopy->alphaMap)
+        pCopy->alphaMap->refcnt++;
+    if (pPicture->transform)
+        rc = SetPictureTransform(pCopy, pPicture->transform);
+    if (rc == Success) {
+        char *filter = PictureGetFilterName(pPicture->filter);
+
+        rc = SetPictureFilter(pCopy, filter, strlen(filter),
+                              pPicture->filter_params, pPicture->filter_nparams);
+    }
+    if (rc == Success && pPicture->clientClip) {
+        rc = SetPictureClipRegion(pCopy, pPicture->clipOrigin.x,
+                                  pPicture->clipOrigin.y, pPicture->clientClip);
+    }
+    if (rc != Success) {
+        FreePicture(pCopy, 0);
+        return rc;
+    }
+    *ppCopy = pCopy;
+    return Success;
+}
+
 static int
 SingleRenderComposite(ClientPtr client, xRenderCompositeReq *stuff)
 {
@@ -519,15 +621,29 @@ SingleRenderComposite(ClientPtr client, xRenderCompositeReq *stuff)
                                                                    pDrawable->
                                                                    pScreen))
         return BadMatch;
+
+    PicturePtr pSrcCopy, pMaskCopy;
+    int rc = CopyWindowSource(client, pSrc, stuff->xSrc, stuff->ySrc,
+                              stuff->width, stuff->height, &pSrcCopy);
+    if (rc != Success)
+        return rc;
+    rc = CopyWindowSource(client, pMask, stuff->xMask, stuff->yMask,
+                          stuff->width, stuff->height, &pMaskCopy);
+    if (rc != Success) {
+        FreePicture(pSrcCopy, 0);
+        return rc;
+    }
     CompositePicture(stuff->op,
-                     pSrc,
-                     pMask,
+                     pSrcCopy ? pSrcCopy : pSrc,
+                     pMaskCopy ? pMaskCopy : pMask,
                      pDst,
                      stuff->xSrc,
                      stuff->ySrc,
                      stuff->xMask,
                      stuff->yMask,
                      stuff->xDst, stuff->yDst, stuff->width, stuff->height);
+    FreePicture(pSrcCopy, 0);
+    FreePicture(pMaskCopy, 0);
     return Success;
 }
 
@@ -560,10 +676,17 @@ SingleRenderTrapezoids(ClientPtr client, xRenderTrapezoidsReq *stuff)
     if (ntraps % sizeof(xTrapezoid))
         return BadLength;
     ntraps /= sizeof(xTrapezoid);
-    if (ntraps)
-        CompositeTrapezoids(stuff->op, pSrc, pDst, pFormat,
+    if (ntraps) {
+        PicturePtr pCopy;
+
+        rc = CopyWindowSource(client, pSrc, 0, 0, 0, 0, &pCopy);
+        if (rc != Success)
+            return rc;
+        CompositeTrapezoids(stuff->op, pCopy ? pCopy : pSrc, pDst, pFormat,
                             stuff->xSrc, stuff->ySrc,
                             ntraps, (xTrapezoid *) &stuff[1]);
+        FreePicture(pCopy, 0);
+    }
     return Success;
 }
 
@@ -596,10 +719,17 @@ SingleRenderTriangles(ClientPtr client, xRenderTrianglesReq *stuff)
     if (ntris % sizeof(xTriangle))
         return BadLength;
     ntris /= sizeof(xTriangle);
-    if (ntris)
-        CompositeTriangles(stuff->op, pSrc, pDst, pFormat,
+    if (ntris) {
+        PicturePtr pCopy;
+
+        rc = CopyWindowSource(client, pSrc, 0, 0, 0, 0, &pCopy);
+        if (rc != Success)
+            return rc;
+        CompositeTriangles(stuff->op, pCopy ? pCopy : pSrc, pDst, pFormat,
                            stuff->xSrc, stuff->ySrc,
                            ntris, (xTriangle *) &stuff[1]);
+        FreePicture(pCopy, 0);
+    }
     return Success;
 }
 
@@ -632,10 +762,17 @@ SingleRenderTriStrip(ClientPtr client, xRenderTriStripReq *stuff)
     if (npoints & 4)
         return BadLength;
     npoints >>= 3;
-    if (npoints >= 3)
-        CompositeTriStrip(stuff->op, pSrc, pDst, pFormat,
+    if (npoints >= 3) {
+        PicturePtr pCopy;
+
+        rc = CopyWindowSource(client, pSrc, 0, 0, 0, 0, &pCopy);
+        if (rc != Success)
+            return rc;
+        CompositeTriStrip(stuff->op, pCopy ? pCopy : pSrc, pDst, pFormat,
                           stuff->xSrc, stuff->ySrc,
                           npoints, (xPointFixed *) &stuff[1]);
+        FreePicture(pCopy, 0);
+    }
     return Success;
 }
 
@@ -668,10 +805,17 @@ SingleRenderTriFan(ClientPtr client, xRenderTriFanReq *stuff)
     if (npoints & 4)
         return BadLength;
     npoints >>= 3;
-    if (npoints >= 3)
-        CompositeTriFan(stuff->op, pSrc, pDst, pFormat,
+    if (npoints >= 3) {
+        PicturePtr pCopy;
+
+        rc = CopyWindowSource(client, pSrc, 0, 0, 0, 0, &pCopy);
+        if (rc != Success)
+            return rc;
+        CompositeTriFan(stuff->op, pCopy ? pCopy : pSrc, pDst, pFormat,
                         stuff->xSrc, stuff->ySrc,
                         npoints, (xPointFixed *) &stuff[1]);
+        FreePicture(pCopy, 0);
+    }
     return Success;
 }
 
@@ -1192,11 +1336,17 @@ SingleRenderCompositeGlyphs(ClientPtr client, xRenderCompositeGlyphsReq *stuff)
         goto bail;
     }
 
+    PicturePtr pCopy;
+    rc = CopyWindowSource(client, pSrc, 0, 0, 0, 0, &pCopy);
+    if (rc != Success)
+        goto bail;
+
     CompositeGlyphs(stuff->op,
-                    pSrc,
+                    pCopy ? pCopy : pSrc,
                     pDst,
                     pFormat,
                     stuff->xSrc, stuff->ySrc, nlist, listsBase, glyphsBase);
+    FreePicture(pCopy, 0);
     rc = Success;
 
  bail:
@@ -1259,15 +1409,8 @@ static CARD32 orderedDither[DITHER_DIM][DITHER_DIM] = {
 #define DITHER_SIZE  ((sizeof orderedDither / sizeof orderedDither[0][0]) + 1)
 
 static int
-ProcRenderCreateCursor(ClientPtr client)
+RenderCreateCursor(ClientPtr client, xRenderCreateCursorReq *stuff, PicturePtr pSrc)
 {
-    X_REQUEST_HEAD_STRUCT(xRenderCreateCursorReq);
-    X_REQUEST_FIELD_CARD32(cid);
-    X_REQUEST_FIELD_CARD32(src);
-    X_REQUEST_FIELD_CARD16(x);
-    X_REQUEST_FIELD_CARD16(y);
-
-    PicturePtr pSrc;
     ScreenPtr pScreen;
     unsigned short width, height;
     CARD32 *argb;
@@ -1280,11 +1423,6 @@ ProcRenderCreateCursor(ClientPtr client)
     CARD32 twocolor[3];
     int rc, ncolor;
 
-    LEGAL_NEW_RESOURCE(stuff->cid, client);
-
-    VERIFY_PICTURE(pSrc, stuff->src, client, DixReadAccess);
-    if (!pSrc->pDrawable)
-        return BadDrawable;
     pScreen = pSrc->pDrawable->pScreen;
     width = pSrc->pDrawable->width;
     height = pSrc->pDrawable->height;
@@ -1452,6 +1590,31 @@ ProcRenderCreateCursor(ClientPtr client)
         return BadAlloc;
 
     return Success;
+}
+
+static int
+ProcRenderCreateCursor(ClientPtr client)
+{
+    X_REQUEST_HEAD_STRUCT(xRenderCreateCursorReq);
+    X_REQUEST_FIELD_CARD32(cid);
+    X_REQUEST_FIELD_CARD32(src);
+    X_REQUEST_FIELD_CARD16(x);
+    X_REQUEST_FIELD_CARD16(y);
+
+    LEGAL_NEW_RESOURCE(stuff->cid, client);
+
+    PicturePtr pSrc, pCopy;
+    VERIFY_PICTURE(pSrc, stuff->src, client, DixReadAccess);
+    if (!pSrc->pDrawable)
+        return BadDrawable;
+
+    /* all of the window is read */
+    int rc = CopyWindowSource(client, pSrc, 0, 0, 0, 0, &pCopy);
+    if (rc != Success)
+        return rc;
+    rc = RenderCreateCursor(client, stuff, pCopy ? pCopy : pSrc);
+    FreePicture(pCopy, 0);
+    return rc;
 }
 
 static int

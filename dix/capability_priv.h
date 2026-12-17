@@ -160,6 +160,16 @@ int XpCapInjectTarget(ClientPtr client, DeviceIntPtr dev, int type, CARD32 *wait
 int XpCapCheckInferiors(ClientPtr client, DrawablePtr pDraw);
 
 /**
+ * May @p client read any part of the screen? If not, whatever reads the
+ * pixmap behind one of its windows (RENDER sources, Composite's new
+ * pixmaps) must leave out what is not the window's own. Quiet; FALSE only
+ * in enforce mode.
+ */
+Bool XpCapMayReadScreen(ClientPtr client);
+/** is a viewable window of another client inside @p pWin? */
+Bool XpCapHasForeignInferior(ClientPtr client, WindowPtr pWin);
+
+/**
  * May @p client see the full state of keyboard @p kbd: the modifiers held
  * and latched, the group shifted to, the key that changed them? Only the
  * focused client, and holders of input.monitor; others see the locked
