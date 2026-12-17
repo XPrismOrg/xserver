@@ -68,6 +68,7 @@ if pytest.found()
         'test_kms.py',
         'test_log.py',
         'test_namespace.py',
+        'test_namespace_capture.py',
         'test_namespace_listener.py',
         'test_present.py',
         'test_randr.py',

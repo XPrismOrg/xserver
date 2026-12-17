@@ -444,6 +444,21 @@ XpCapIsActive(ClientPtr client)
 }
 
 Bool
+XpCapMayReadScreen(ClientPtr client)
+{
+    if (xpCapMode != XP_CAP_MODE_ENFORCE || !provider_grants)
+        return TRUE;
+    return !client || client == serverClient ||
+        holds(client, XP_CAP_CAPTURE_SCREEN);
+}
+
+Bool
+XpCapHasForeignInferior(ClientPtr client, WindowPtr pWin)
+{
+    return foreign_inferior(client, pWin) != NULL;
+}
+
+Bool
 XpCapSeesWindow(ClientPtr client, WindowPtr pWin)
 {
     if (xpCapMode != XP_CAP_MODE_ENFORCE || !provider_grants)

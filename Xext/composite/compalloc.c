@@ -606,11 +606,22 @@ compNewPixmap(WindowPtr pWin, int x, int y, int w, int h)
      */
     BoxRec box = { x, y, x + w, y + h };
     RegionRec unseen;
-    RegionPtr pVisible = NotClippedByChildren(pParent);
+
+    /*
+     * The parent's contents include other clients' windows, and the window
+     * does not paint over all of them (not outside its shape). Its client can
+     * name the pixmap and read it, so one that may not read the screen gets
+     * an empty pixmap instead of a copy.
+     */
+    bool copyParent = XpCapMayReadScreen(dixClientForXID(pWin->drawable.id));
 
     RegionInit(&unseen, &box, 1);
-    RegionSubtract(&unseen, &unseen, pVisible);
-    RegionDestroy(pVisible);
+    if (copyParent) {
+        RegionPtr pVisible = NotClippedByChildren(pParent);
+
+        RegionSubtract(&unseen, &unseen, pVisible);
+        RegionDestroy(pVisible);
+    }
     if (RegionNotEmpty(&unseen)) {
         GCPtr pGC = GetScratchGC(pWin->drawable.depth, pScreen);
 
@@ -630,6 +641,9 @@ compNewPixmap(WindowPtr pWin, int x, int y, int w, int h)
         }
     }
     RegionUninit(&unseen);
+
+    if (!copyParent)
+        return pPixmap;
 
     /*
      * Copy bits from the parent into the new pixmap so that it will
