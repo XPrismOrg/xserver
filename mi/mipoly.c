@@ -166,6 +166,7 @@ miCreateETandAET(int count, DDXPointPtr pts, EdgeTable * ET,
     DDXPointPtr top, bottom;
     DDXPointPtr PrevPt, CurrPt;
     int iSLLBlock = 0;
+    ScanLineListBlock *SLLBlockHead = pSLLBlock;
 
     int dy;
 
@@ -223,7 +224,9 @@ miCreateETandAET(int count, DDXPointPtr pts, EdgeTable * ET,
             BRESINITPGONSTRUCT(dy, top->x, bottom->x, pETEs->bres);
 
             if (!miInsertEdgeInET(ET, pETEs, top->y, &pSLLBlock, &iSLLBlock)) {
-                miFreeStorage(pSLLBlock->next);
+                /* pSLLBlock has advanced to the last block; free from the
+                 * caller's header, not from here, or the rest leaks */
+                miFreeStorage(SLLBlockHead->next);
                 return FALSE;
             }
 
