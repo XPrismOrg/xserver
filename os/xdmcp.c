@@ -718,6 +718,9 @@ receive_packet(int socketfd)
         recv_willing_msg((struct sockaddr *) &from, fromlen, header.length);
         break;
     case UNWILLING:
+        /* only an answer to our query; anyone can send us a packet */
+        if (state != XDM_COLLECT_QUERY && state != XDM_COLLECT_INDIRECT_QUERY)
+            break;
         XdmcpFatal("Manager unwilling", &UnwillingMessage);
         break;
     case ACCEPT:
@@ -1189,6 +1192,8 @@ recv_decline_msg(unsigned length)
 {
     ARRAY8 status, DeclineAuthenticationName, DeclineAuthenticationData;
 
+    if (state != XDM_AWAIT_REQUEST_RESPONSE)
+        return;
     status.data = 0;
     DeclineAuthenticationName.data = 0;
     DeclineAuthenticationData.data = 0;
