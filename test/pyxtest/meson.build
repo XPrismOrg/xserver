@@ -80,6 +80,7 @@ if pytest.found()
         'test_sync.py',
         'test_vfb.py',
         'test_vidmode.py',
+        'test_xdmcp.py',
         'test_xinerama.py',
         'test_xi.py',
         'test_xkb.py',
