@@ -1614,6 +1614,13 @@ _XkbCopyGeom(XkbDescPtr src, XkbDescPtr dst)
                  dsection = dst->geom->sections;
                  i < src->geom->num_sections; i++, ssection++, dsection++) {
                 *dsection = *ssection;
+                /* don't share src's arrays: on failure the caller frees dst */
+                dsection->rows = NULL;
+                dsection->doodads = NULL;
+                dsection->overlays = NULL;
+                dsection->num_rows = dsection->sz_rows = 0;
+                dsection->num_doodads = dsection->sz_doodads = 0;
+                dsection->num_overlays = dsection->sz_overlays = 0;
                 if (ssection->num_rows) {
                     tmp = calloc(ssection->num_rows, sizeof(XkbRowRec));
                     if (!tmp)
