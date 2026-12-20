@@ -1605,14 +1605,18 @@ handle_detailed_monrec(struct detailed_monitor_section *det_mon, void *data)
     if (det_mon->type == DS_RANGES) {
         struct monitor_ranges *ranges = &det_mon->section.ranges;
 
-        if (p->set_hsync && ranges->max_h) {
+        /* An EDID can carry more range descriptors than MonRec holds:
+           ignore the rest, as handle_detailed_monset() does */
+        if (p->set_hsync && ranges->max_h &&
+            p->mon_rec->nHsync < MAX_HSYNC) {
             p->mon_rec->hsync[p->mon_rec->nHsync].lo = ranges->min_h;
             p->mon_rec->hsync[p->mon_rec->nHsync].hi = ranges->max_h;
             p->mon_rec->nHsync++;
             if (*p->sync_source == sync_default)
                 *p->sync_source = sync_edid;
         }
-        if (p->set_vrefresh && ranges->max_v) {
+        if (p->set_vrefresh && ranges->max_v &&
+            p->mon_rec->nVrefresh < MAX_VREFRESH) {
             p->mon_rec->vrefresh[p->mon_rec->nVrefresh].lo = ranges->min_v;
             p->mon_rec->vrefresh[p->mon_rec->nVrefresh].hi = ranges->max_v;
             p->mon_rec->nVrefresh++;
