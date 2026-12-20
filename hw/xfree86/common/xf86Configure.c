@@ -486,12 +486,20 @@ handle_detailed_input(struct detailed_monitor_section *det_mon, void *data)
                strlen((char *) det_mon->section.name) + 1);
         break;
     case DS_RANGES:
-        ptr->mon_hsync[ptr->mon_n_hsync].lo = det_mon->section.ranges.min_h;
-        ptr->mon_hsync[ptr->mon_n_hsync].hi = det_mon->section.ranges.max_h;
-        ptr->mon_n_vrefresh = 1;
-        ptr->mon_vrefresh[ptr->mon_n_hsync].lo = det_mon->section.ranges.min_v;
-        ptr->mon_vrefresh[ptr->mon_n_hsync].hi = det_mon->section.ranges.max_v;
-        ptr->mon_n_hsync++;
+        /* the EDID can carry more ranges than the section holds */
+        if (ptr->mon_n_hsync < CONF_MAX_HSYNC) {
+            ptr->mon_hsync[ptr->mon_n_hsync].lo = det_mon->section.ranges.min_h;
+            ptr->mon_hsync[ptr->mon_n_hsync].hi = det_mon->section.ranges.max_h;
+            ptr->mon_n_hsync++;
+        }
+        if (ptr->mon_n_vrefresh < CONF_MAX_VREFRESH) {
+            ptr->mon_vrefresh[ptr->mon_n_vrefresh].lo =
+                det_mon->section.ranges.min_v;
+            ptr->mon_vrefresh[ptr->mon_n_vrefresh].hi =
+                det_mon->section.ranges.max_v;
+            ptr->mon_n_vrefresh++;
+        }
+        break;
     default:
         break;
     }
