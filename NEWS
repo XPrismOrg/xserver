@@ -1,3 +1,15 @@
+### xprism-xserver 26.12.06
+
+security: xfree86: monitors or EDIDs with more than eight range descriptors overflowed a stack buffer in every RandR 1.2 driver (modesetting included) and in Xorg -configure
+security: XRes QueryResourceBytes told clients about resources they cannot read
+security: XKB and dix: oversized counted strings and device names are refused; memory the server grows is zeroed
+modesetting: cursors at 16 or 24 bpp no longer write past their buffer; page flips are retried only when the queue was busy
+modesetting, DRI2: PRIME pixmap backings are owned and released correctly
+glamor: Mesa's NVK driver is no longer taken for NVIDIA's proprietary one
+Xi: synchronous and asynchronous modes of keyboard grabs on any device are no longer swapped
+wx11: a key could get lost when an input method stopped answering just after it confirmed a key late
+fixes from XLibre: XKB geometry copies, PanoramiX overlay windows, RotateProperties notifications, EDID week and year
+
 ### xprism-xserver 26.12.05.01
 
 wx11: a commit without a new buffer no longer shows a GPU buffer again that the client already had back: flicker and tearing
