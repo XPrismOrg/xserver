@@ -183,8 +183,10 @@ pub struct Xim {
     caret: usize,
     /// the keys that wait for their context to be made
     held: Vec<RawKey>,
-    /// and those it is to confirm (not every input method does)
-    sent: VecDeque<RawKey>,
+    /// and those it is to confirm, in order, with whether it gave them back
+    /// already (an input method may give a key back and then confirm it,
+    /// or do one of the two)
+    sent: VecDeque<(RawKey, bool)>,
     /// since when we wait for an answer
     waiting: Option<Instant>,
     /// properties for long messages: several, as the input method may not
@@ -243,7 +245,13 @@ impl Xim {
 
     /// the keys that it has not dealt with
     pub fn unanswered(&mut self) -> Vec<RawKey> {
-        self.sent.drain(..).chain(self.held.drain(..)).collect()
+        let sent = self.sent.drain(..).filter(|(_, back)| !back);
+        sent.map(|(k, _)| k).chain(self.held.drain(..)).collect()
+    }
+
+    /// how many keys it has said nothing about yet
+    fn unanswered_count(&self) -> usize {
+        self.sent.iter().filter(|(_, back)| !back).count()
     }
 
     fn send(&mut self, opcode: u8, body: Writer) {
@@ -416,7 +424,7 @@ impl Xim {
                 if self.sent.len() >= MAX_SENT {
                     self.sent.pop_front();
                 }
-                self.sent.push_back(key);
+                self.sent.push_back((key, false));
             }
             // (the event has the lower half of its serial number, this the
             // upper)
@@ -474,7 +482,7 @@ impl Xim {
         if self.to == 0 {
             return Ok(()); // not from an input method we asked
         }
-        self.waiting = None;
+        let (since, open) = (self.waiting.take(), self.unanswered_count());
         match opcode {
             DISCONNECT => {
                 self.send(DISCONNECT_REPLY, Writer::default());
@@ -485,6 +493,12 @@ impl Xim {
             ERROR if !self.is_ready() || !self.making.is_empty() => return Err(Gone),
             // a message that is too short is left out
             _ => self.read(opcode, r, did).unwrap_or(Ok(()))?,
+        }
+        // patience starts again only when it answers a key: an input
+        // method that talks without doing so is stuck all the same
+        let left = self.unanswered_count();
+        if left > 0 {
+            self.waiting = since.filter(|_| left >= open).or(Some(Instant::now()));
         }
         if !self.is_ready() || !self.making.is_empty() {
             self.waiting = Some(Instant::now());
@@ -591,8 +605,16 @@ impl Xim {
                 if flag & 1 != 0 {
                     self.send(SYNC_REPLY, self.about(id));
                 }
-                if let Some(i) = self.sent.iter().position(|s| s[..2] == key[..2]) {
-                    self.sent.remove(i);
+                let same = |(s, back): &(RawKey, bool)| !back && s[..2] == key[..2];
+                if let Some(i) = self.sent.iter().position(same) {
+                    self.sent[i].1 = true;
+                    // it answers in order, so what it gave back before this
+                    // and has not confirmed, it never will
+                    let mut n = 0;
+                    self.sent.retain(|(_, back)| {
+                        n += 1;
+                        n > i || !back
+                    });
                 }
                 let kind = key[0] & 0x7f;
                 // X's key codes start at 8: others are made up
@@ -737,6 +759,46 @@ mod tests {
         assert_eq!(xim.preedit(), ("nih!".into(), 4));
         draw(&mut xim, 0, 0, u32::MAX, "");
         assert_eq!(xim.preedit(), (String::new(), 0));
+    }
+
+    fn answer(xim: &mut Xim, opcode: u8, key: Option<&RawKey>) {
+        let mut w = Writer::default().u16(1).u16(5);
+        if let Some(key) = key {
+            w = w.u16(1).u16(0).bytes(key);
+        }
+        let _ = xim.message(opcode, Reader(&w.pad().0), &mut Vec::new());
+    }
+
+    /// it gives a key back and confirms it; that confirmation may come
+    /// after the next key went to it, which it never answers
+    #[test]
+    fn a_late_confirmation_is_for_the_key_given_back() {
+        let mut xim = ready();
+        let (mut one, mut two) = ([0; 32], [0; 32]);
+        one[..2].copy_from_slice(&[KEY_PRESS, 36]);
+        two[..2].copy_from_slice(&[KEY_PRESS, 31]);
+        assert!(xim.key(&one));
+        answer(&mut xim, FORWARD_EVENT, Some(&one));
+        assert!(xim.waiting.is_none());
+        assert!(xim.key(&two));
+        let since = xim.waiting;
+        answer(&mut xim, SYNC_REPLY, None);
+        assert_eq!(xim.waiting, since);
+        assert_eq!(xim.unanswered(), vec![two]);
+    }
+
+    /// one that never confirms what it gives back
+    #[test]
+    fn keys_given_back_without_confirmation() {
+        let mut xim = ready();
+        for code in 10..20u8 {
+            let mut key = [0; 32];
+            key[..2].copy_from_slice(&[KEY_PRESS, code]);
+            xim.key(&key);
+            answer(&mut xim, FORWARD_EVENT, Some(&key));
+        }
+        assert_eq!(xim.sent.len(), 1);
+        assert!(xim.waiting.is_none() && xim.unanswered().is_empty());
     }
 
     /// an input method may send anything
