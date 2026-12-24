@@ -1,3 +1,11 @@
+### xprism-xserver 26.12.06.01
+
+security: Xnamespace: confined clients could read other windows on the screen through RENDER, and through Composite if they may use SHAPE
+security: any unconfined client could crash the server by focusing or grabbing a master keyboard that is switched off
+os: a client's output buffer could be used after it was freed when RECORD wrote to the same client; its size no longer overflows with nearly 2 GB of unread output
+record, xdmcp: long events are swapped whole for byte-swapped clients; XDMCP refusals nobody asked for are ignored
+access, mi: a missing command name and running out of memory are handled; dashed wide arcs no longer read past an array
+
 ### xprism-xserver 26.12.06
 
 security: xfree86: monitors or EDIDs with more than eight range descriptors overflowed a stack buffer in every RandR 1.2 driver (modesetting included) and in Xorg -configure
