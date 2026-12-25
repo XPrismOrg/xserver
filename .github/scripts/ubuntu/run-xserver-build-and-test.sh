@@ -20,6 +20,11 @@ echo "=== MESON_BUILDDIR=$MESON_BUILDDIR"
 export XTEST_DIR="$X11_BUILD_DIR/xts"
 export PIGLIT_DIR="$X11_BUILD_DIR/piglit"
 export GOXPROTO_DIR="$X11_BUILD_DIR/goxproto"
+# install-prereq.sh puts rendercheck here; meson leaves its tests out silently
+# when it cannot find the program
+if [ "$X11_PREFIX" ]; then
+    export PATH="$PATH:$X11_PREFIX/bin"
+fi
 
 .github/scripts/ubuntu/install-prereq.sh
 
