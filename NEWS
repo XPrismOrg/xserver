@@ -1,3 +1,10 @@
+### xprism-xserver 26.12.07
+
+fixes from XLibre: XDMCP sends the display manager every address of the computer, not only the last one, and first the one that has the route to it
+fixes from XLibre: RENDER works on screens of depth 8 again
+fixes from XLibre: the build no longer loses the predefined atoms when GREP_OPTIONS forces colours; log file names are not kept after they are freed
+ci: the RENDER conformance tests (rendercheck) run again; they were left out silently
+
 ### xprism-xserver 26.12.06.01
 
 security: Xnamespace: confined clients could read other windows on the screen through RENDER, and through Composite if they may use SHAPE
