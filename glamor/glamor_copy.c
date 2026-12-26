@@ -714,6 +714,16 @@ glamor_copy_gl(DrawablePtr src,
     BUG_RETURN_VAL(!dst_priv, FALSE);
     BUG_RETURN_VAL(!src_priv, FALSE);
 
+    /* a buffer GL samples only as an external texture (another GPU's
+       linear buffer on NVIDIA): bring the copy glamor reads up to date */
+    if (src_priv->external_tex) {
+        glamor_screen_private *glamor_priv =
+            glamor_get_screen_private(src_pixmap->drawable.pScreen);
+
+        if (glamor_priv->sync_external_pixmap)
+            glamor_priv->sync_external_pixmap(src_pixmap);
+    }
+
     if (GLAMOR_PIXMAP_PRIV_HAS_FBO(dst_priv)) {
         if (GLAMOR_PIXMAP_PRIV_HAS_FBO(src_priv)) {
             if (glamor_copy_needs_temp(src, dst, box, nbox, dx, dy))

@@ -50,6 +50,8 @@ struct glamor_egl_screen_private {
     int has_native_fence_sync;
     int has_EXT_EGL_image_storage;
     int has_OES_EGL_image;
+    GLint external_prog;        /* copies an external texture; 0: not built,
+                                   -1: building it failed */
 
     int fd;
     int dmabuf_capable;

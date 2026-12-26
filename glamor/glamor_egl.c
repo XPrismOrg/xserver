@@ -242,7 +242,8 @@ glamor_get_flink_name(int fd, int handle, int *name)
 
 static Bool
 glamor_create_texture_from_image(ScreenPtr screen,
-                                 EGLImageKHR image, GLuint * texture)
+                                 EGLImageKHR image, GLuint * texture,
+                                 Bool try_oes, Bool try_storage)
 {
     struct glamor_screen_private *glamor_priv =
         glamor_get_screen_private(screen);
@@ -261,15 +262,17 @@ glamor_create_texture_from_image(ScreenPtr screen,
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 
-    if (glamor_egl->has_OES_EGL_image) {
+    if (try_oes && glamor_egl->has_OES_EGL_image) {
         glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, image);
         if (glGetError() == GL_NO_ERROR)
             goto success;
     }
 
-    /* NVIDIA can bind linear buffers from another GPU through texture
-     * storage even when the OES entry point rejects the same image. */
-    if (glamor_egl->has_EXT_EGL_image_storage) {
+    /* Last resort. NVIDIA accepts a linear buffer of another GPU here,
+     * but samples it as if it were in its own tiled layout (garbage on
+     * the screen, tested with the 620 driver), so the external texture
+     * path is tried before this one. */
+    if (try_storage && glamor_egl->has_EXT_EGL_image_storage) {
         glEGLImageTargetTexStorageEXT(GL_TEXTURE_2D, image, NULL);
         if (glGetError() == GL_NO_ERROR)
             goto success;
@@ -314,6 +317,12 @@ glamor_egl_set_pixmap_image(PixmapPtr pixmap, EGLImageKHR image,
     pixmap_priv->used_modifiers = used_modifiers;
 }
 
+static Bool
+glamor_back_pixmap_from_fd_modifier(PixmapPtr pixmap, int fd,
+                                    CARD16 width, CARD16 height,
+                                    CARD16 stride, CARD8 depth, CARD8 bpp,
+                                    uint64_t modifier);
+
 Bool
 glamor_egl_create_textured_pixmap(PixmapPtr pixmap, int handle, int stride)
 {
@@ -333,12 +342,13 @@ glamor_egl_create_textured_pixmap(PixmapPtr pixmap, int handle, int stride)
         return FALSE;
     }
 
-    if (!glamor_back_pixmap_from_fd(pixmap, fd,
-                                    pixmap->drawable.width,
-                                    pixmap->drawable.height,
-                                    stride,
-                                    pixmap->drawable.depth,
-                                    pixmap->drawable.bitsPerPixel)) {
+    if (!glamor_back_pixmap_from_fd_modifier(pixmap, fd,
+                                             pixmap->drawable.width,
+                                             pixmap->drawable.height,
+                                             stride,
+                                             pixmap->drawable.depth,
+                                             pixmap->drawable.bitsPerPixel,
+                                             DRM_FORMAT_MOD_INVALID)) {
         GLAMOR_LOG_MESSAGE(pixmap->drawable.pScreen->myNum, X_ERROR,
                            "Failed to make import prime FD as pixmap: %d\n", errno);
         close(fd);
@@ -586,30 +596,243 @@ fallback:
 }
 #endif
 
+/* compile a shader, or 0 (glamor_compile_glsl_prog() gives up the server
+   on failure, and this one is allowed to fail) */
+static GLuint
+glamor_egl_try_compile(GLenum type, const char *source)
+{
+    GLuint shader = glCreateShader(type);
+    GLint ok = 0;
+
+    glShaderSource(shader, 1, &source, NULL);
+    glCompileShader(shader);
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        glDeleteShader(shader);
+        return 0;
+    }
+    return shader;
+}
+
+/*
+ * The program glamor_egl_sync_external_pixmap() draws with: one textured
+ * quad from a GL_TEXTURE_EXTERNAL_OES. NVIDIA's desktop GL does not list
+ * GL_OES_EGL_image_external but supports it, so this is tried rather than
+ * looked up; it is built once, and only when an import needs it.
+ */
+static GLint
+glamor_egl_external_program(ScreenPtr screen)
+{
+    glamor_screen_private *glamor_priv = glamor_get_screen_private(screen);
+    glamor_egl_priv_t *glamor_egl = glamor_egl_get_screen_private(screen);
+
+    if (glamor_egl->external_prog)
+        return glamor_egl->external_prog;
+
+    const char *version = glamor_priv->is_gles ? "#version 100\n" : "#version 120\n";
+    const char *vs_body =
+        "attribute vec2 position;\n"
+        "varying vec2 tex;\n"
+        "void main() {\n"
+        "    tex = position * 0.5 + 0.5;\n"
+        "    gl_Position = vec4(position, 0.0, 1.0);\n"
+        "}\n";
+    const char *fs_body =
+        "#extension GL_OES_EGL_image_external : require\n"
+        "#ifdef GL_ES\n"
+        "precision mediump float;\n"
+        "#endif\n"
+        "uniform samplerExternalOES sampler;\n"
+        "varying vec2 tex;\n"
+        "void main() {\n"
+        "    gl_FragColor = texture2D(sampler, tex);\n"
+        "}\n";
+    char *vs = NULL, *fs = NULL;
+
+    glamor_egl->external_prog = -1;
+    if (asprintf(&vs, "%s%s", version, vs_body) < 0 ||
+        asprintf(&fs, "%s%s", version, fs_body) < 0) {
+        free(vs);
+        return -1;
+    }
+
+    GLuint vsh = glamor_egl_try_compile(GL_VERTEX_SHADER, vs);
+    GLuint fsh = vsh ? glamor_egl_try_compile(GL_FRAGMENT_SHADER, fs) : 0;
+    free(vs);
+    free(fs);
+    if (!vsh || !fsh) {
+        if (vsh)
+            glDeleteShader(vsh);
+        GLAMOR_LOG_STR(screen->myNum, X_WARNING,
+                       "no external textures: buffers of another GPU that "
+                       "GL can't texture directly won't show\n");
+        return -1;
+    }
+    GLuint prog = glCreateProgram();
+    GLint linked = 0;
+    glAttachShader(prog, vsh);
+    glAttachShader(prog, fsh);
+    glBindAttribLocation(prog, GLAMOR_VERTEX_POS, "position");
+    glLinkProgram(prog);
+    glDeleteShader(vsh);
+    glDeleteShader(fsh);
+    glGetProgramiv(prog, GL_LINK_STATUS, &linked);
+    if (!linked) {
+        glDeleteProgram(prog);
+        return -1;
+    }
+    glUseProgram(prog);
+    glUniform1i(glGetUniformLocation(prog, "sampler"), 0);
+    glamor_egl->external_prog = prog;
+    return prog;
+}
+
+/*
+ * A buffer GL samples only as GL_TEXTURE_EXTERNAL_OES: bind it so, and give
+ * the pixmap a texture of its own of the same size, which
+ * glamor_egl_sync_external_pixmap() fills from it. NVIDIA needs this for a
+ * linear buffer of another GPU, which is what reverse PRIME hands it.
+ */
+static Bool
+glamor_create_texture_from_external(PixmapPtr pixmap, EGLImageKHR image,
+                                    GLuint *texture, GLuint *external)
+{
+    ScreenPtr screen = pixmap->drawable.pScreen;
+    glamor_screen_private *glamor_priv = glamor_get_screen_private(screen);
+    glamor_egl_priv_t *glamor_egl = glamor_egl_get_screen_private(screen);
+    const struct glamor_format *f = &glamor_priv->formats[pixmap->drawable.depth];
+    int w = pixmap->drawable.width, h = pixmap->drawable.height;
+
+    if (image == EGL_NO_IMAGE_KHR || !glamor_egl->has_OES_EGL_image ||
+        !f->rendering_supported || w <= 0 || h <= 0 ||
+        w > glamor_priv->max_fbo_size || h > glamor_priv->max_fbo_size)
+        return FALSE;
+
+    glamor_make_current(glamor_priv);
+    while (glGetError() != GL_NO_ERROR)
+        ;
+    glGenTextures(1, external);
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, *external);
+    glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glEGLImageTargetTexture2DOES(GL_TEXTURE_EXTERNAL_OES, image);
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0);
+    if (glGetError() != GL_NO_ERROR || glamor_egl_external_program(screen) < 0) {
+        glDeleteTextures(1, external);
+        *external = 0;
+        return FALSE;
+    }
+
+    glGenTextures(1, texture);
+    glBindTexture(GL_TEXTURE_2D, *texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, f->internalformat, w, h, 0, f->format, f->type, NULL);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    if (glGetError() != GL_NO_ERROR) {
+        glDeleteTextures(1, texture);
+        glDeleteTextures(1, external);
+        *external = 0;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void
+glamor_egl_free_external(PixmapPtr pixmap)
+{
+    glamor_pixmap_private *pixmap_priv = glamor_get_pixmap_private(pixmap);
+
+    if (pixmap_priv && pixmap_priv->external_tex) {
+        glamor_make_current(glamor_get_screen_private(pixmap->drawable.pScreen));
+        glDeleteTextures(1, &pixmap_priv->external_tex);
+        pixmap_priv->external_tex = 0;
+    }
+}
+
+/*
+ * Copy what the buffer behind an external-texture pixmap holds now into
+ * the pixmap's own texture. Nothing to do for other pixmaps. The DDX calls
+ * it before reading such a pixmap (modesetting: each reverse PRIME update).
+ */
+void
+glamor_egl_sync_external_pixmap(PixmapPtr pixmap)
+{
+    glamor_pixmap_private *pixmap_priv = glamor_get_pixmap_private(pixmap);
+
+    if (!pixmap_priv || !pixmap_priv->external_tex || !pixmap_priv->fbo)
+        return;
+
+    ScreenPtr screen = pixmap->drawable.pScreen;
+    glamor_screen_private *glamor_priv = glamor_get_screen_private(screen);
+    GLint prog = glamor_egl_external_program(screen);
+    char *vbo_offset;
+
+    if (prog < 0)
+        return;
+
+    glamor_make_current(glamor_priv);
+    glamor_set_destination_pixmap_priv_nc(glamor_priv, pixmap, pixmap_priv);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_COLOR_LOGIC_OP);
+    glUseProgram(prog);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, pixmap_priv->external_tex);
+
+    GLfloat *v = glamor_get_vbo_space(screen, 8 * sizeof(GLfloat), &vbo_offset);
+    static const GLfloat quad[8] = { -1, -1, 1, -1, -1, 1, 1, 1 };
+    memcpy(v, quad, sizeof(quad));
+    glVertexAttribPointer(GLAMOR_VERTEX_POS, 2, GL_FLOAT, GL_FALSE, 0, vbo_offset);
+    glEnableVertexAttribArray(GLAMOR_VERTEX_POS);
+    glamor_put_vbo_space(screen);
+
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+    glDisableVertexAttribArray(GLAMOR_VERTEX_POS);
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0);
+}
+
 static Bool
 glamor_egl_create_textured_pixmap_from_egl_image(PixmapPtr pixmap,
                                                  EGLImageKHR image,
-                                                 Bool used_modifiers)
+                                                 Bool used_modifiers,
+                                                 Bool external_first)
 {
     ScreenPtr screen = pixmap->drawable.pScreen;
     glamor_pixmap_type_t saved_pixmap_type;
-    GLuint texture;
+    GLuint texture, external = 0;
 
     saved_pixmap_type = glamor_get_pixmap_type(pixmap);
 
-    if (!glamor_create_texture_from_image(screen, image, &texture)) {
+    /* external_first: known to need it, so don't log the GL error of
+       the attempt that would fail */
+    if ((external_first ||
+         !glamor_create_texture_from_image(screen, image, &texture, TRUE, FALSE)) &&
+        !glamor_create_texture_from_external(pixmap, image, &texture, &external) &&
+        (!external_first ||
+         !glamor_create_texture_from_image(screen, image, &texture, TRUE, FALSE)) &&
+        !glamor_create_texture_from_image(screen, image, &texture, FALSE, TRUE)) {
         goto bail;
     }
 
+    glamor_egl_free_external(pixmap);
     glamor_set_pixmap_type(pixmap, GLAMOR_TEXTURE_DRM);
     if (!glamor_set_pixmap_texture(pixmap, texture)) {
         goto bail;
     }
     glamor_egl_set_pixmap_image(pixmap, image, used_modifiers);
+    if (external) {
+        glamor_get_pixmap_private(pixmap)->external_tex = external;
+        glamor_egl_sync_external_pixmap(pixmap);
+    }
     return TRUE;
 
 bail:
     /* glamor_set_pixmap_texture deletes the texture on failure */
+    if (external) {
+        glamor_make_current(glamor_get_screen_private(screen));
+        glDeleteTextures(1, &external);
+    }
 
     if (image != EGL_NO_IMAGE_KHR) {
         glamor_egl_priv_t *glamor_egl =
@@ -636,9 +859,15 @@ glamor_egl_create_textured_pixmap_from_dma_bufs(PixmapPtr pixmap,
                                                        width, height,
                                                        strides, offsets,
                                                        format, modifier);
+    glamor_egl_priv_t *glamor_egl = glamor_egl_get_screen_private(screen);
+
+    /* NVIDIA textures no LINEAR buffer directly (another GPU's: PRIME) */
+    Bool external_first = modifier == DRM_FORMAT_MOD_LINEAR &&
+        glamor_egl->glvnd_vendor && strstr(glamor_egl->glvnd_vendor, "nvidia");
 
     return glamor_egl_create_textured_pixmap_from_egl_image(pixmap, image,
-                                                            used_modifiers);
+                                                            used_modifiers,
+                                                            external_first);
 }
 
 Bool
@@ -662,7 +891,7 @@ glamor_egl_create_textured_pixmap_from_gbm_bo(PixmapPtr pixmap,
 
     image = glamor_egl_image_from_gbm_bo(screen, bo);
     return glamor_egl_create_textured_pixmap_from_egl_image(pixmap, image,
-                                                            used_modifiers);
+                                                            used_modifiers, FALSE);
 #else
     return FALSE;
 #endif
@@ -671,6 +900,7 @@ glamor_egl_create_textured_pixmap_from_gbm_bo(PixmapPtr pixmap,
 void
 glamor_egl_untexture_pixmap(PixmapPtr pixmap, int type)
 {
+    glamor_egl_free_external(pixmap);
     glamor_egl_set_pixmap_image(pixmap, EGL_NO_IMAGE_KHR, FALSE /* used_modifiers */);
     glamor_set_pixmap_texture(pixmap, 0);
     glamor_set_pixmap_type(pixmap, type);
@@ -1183,7 +1413,8 @@ glamor_back_pixmap_from_fd_direct(PixmapPtr pixmap,
                                   int fd,
                                   CARD16 width,
                                   CARD16 height,
-                                  CARD16 _stride, CARD8 depth, CARD8 bpp)
+                                  CARD16 _stride, CARD8 depth, CARD8 bpp,
+                                  uint64_t modifier)
 {
     ScreenPtr screen = pixmap->drawable.pScreen;
     uint32_t format;
@@ -1202,7 +1433,7 @@ glamor_back_pixmap_from_fd_direct(PixmapPtr pixmap,
                                                            1, &fd,
                                                            width, height,
                                                            &stride, &offset,
-                                                           format, DRM_FORMAT_MOD_INVALID);
+                                                           format, modifier);
 }
 
 #ifdef GLAMOR_HAS_GBM
@@ -1211,7 +1442,8 @@ glamor_back_pixmap_from_fd_gbm(PixmapPtr pixmap,
                                int fd,
                                CARD16 width,
                                CARD16 height,
-                               CARD16 stride, CARD8 depth, CARD8 bpp)
+                               CARD16 stride, CARD8 depth, CARD8 bpp,
+                               uint64_t modifier)
 {
     ScreenPtr screen = pixmap->drawable.pScreen;
     glamor_egl_priv_t *glamor_egl;
@@ -1225,32 +1457,53 @@ glamor_back_pixmap_from_fd_gbm(PixmapPtr pixmap,
         return FALSE;
     }
 
-    import_data.fd = fd;
-    import_data.width = width;
-    import_data.height = height;
-    import_data.stride = stride;
-    import_data.format = glamor_drm_format_for_depth(depth);
-    bo = gbm_bo_import(glamor_egl->gbm, GBM_BO_IMPORT_FD, &import_data,
-                       GBM_BO_USE_RENDERING);
+    if (modifier != DRM_FORMAT_MOD_INVALID) {
+#ifdef GBM_BO_WITH_MODIFIERS
+        struct gbm_import_fd_modifier_data mod_data = {
+            .width = width,
+            .height = height,
+            .format = glamor_drm_format_for_depth(depth),
+            .num_fds = 1,
+            .fds = { fd },
+            .strides = { stride },
+            .offsets = { 0 },
+            .modifier = modifier,
+        };
+        bo = gbm_bo_import(glamor_egl->gbm, GBM_BO_IMPORT_FD_MODIFIER, &mod_data,
+                           GBM_BO_USE_RENDERING);
+#else
+        return FALSE;
+#endif
+    } else {
+        import_data.fd = fd;
+        import_data.width = width;
+        import_data.height = height;
+        import_data.stride = stride;
+        import_data.format = glamor_drm_format_for_depth(depth);
+        bo = gbm_bo_import(glamor_egl->gbm, GBM_BO_IMPORT_FD, &import_data,
+                           GBM_BO_USE_RENDERING);
+    }
     if (!bo) {
         return FALSE;
     }
 
     screen->ModifyPixmapHeader(pixmap, width, height, 0, 0, stride, NULL);
 
-    ret = glamor_egl_create_textured_pixmap_from_gbm_bo(pixmap, bo, FALSE);
+    ret = glamor_egl_create_textured_pixmap_from_gbm_bo(pixmap, bo,
+                                                        modifier != DRM_FORMAT_MOD_INVALID);
     gbm_bo_destroy(bo);
     return ret;
 }
 #endif
 
 /* See: https://github.com/X11Libre/xserver/issues/3262 */
-Bool
-glamor_back_pixmap_from_fd(PixmapPtr pixmap,
-                           int fd,
-                           CARD16 width,
-                           CARD16 height,
-                           CARD16 stride, CARD8 depth, CARD8 bpp)
+static Bool
+glamor_back_pixmap_from_fd_modifier(PixmapPtr pixmap,
+                                    int fd,
+                                    CARD16 width,
+                                    CARD16 height,
+                                    CARD16 stride, CARD8 depth, CARD8 bpp,
+                                    uint64_t modifier)
 {
 #ifdef GLAMOR_HAS_GBM
     ScreenPtr screen = pixmap->drawable.pScreen;
@@ -1259,7 +1512,7 @@ glamor_back_pixmap_from_fd(PixmapPtr pixmap,
 
     if (glamor_egl->can_texture_gbm_bo &&
         glamor_back_pixmap_from_fd_gbm(pixmap, fd, width, height,
-                                      stride, depth, bpp))
+                                      stride, depth, bpp, modifier))
         return TRUE;
 
     /* A GBM import can report a modifier that EGL rejects for a buffer
@@ -1267,7 +1520,26 @@ glamor_back_pixmap_from_fd(PixmapPtr pixmap,
 #endif
     return glamor_back_pixmap_from_fd_direct(pixmap, fd,
                                              width, height,
-                                             stride, depth, bpp);
+                                             stride, depth, bpp, modifier);
+}
+
+/*
+ * The DDX's import of a shared pixmap (PRIME: SetSharedPixmapBacking).
+ * Pixmap sharing passes no modifier: the buffer is linear (glamor
+ * allocates PRIME pixmaps so, and other drivers must as well). Say so:
+ * imported without a modifier, NVIDIA's GBM labels the buffer with its own
+ * block-linear layout, and the screen shows the desktop cut into stripes.
+ */
+Bool
+glamor_back_pixmap_from_fd(PixmapPtr pixmap,
+                           int fd,
+                           CARD16 width,
+                           CARD16 height,
+                           CARD16 stride, CARD8 depth, CARD8 bpp)
+{
+    return glamor_back_pixmap_from_fd_modifier(pixmap, fd, width, height,
+                                               stride, depth, bpp,
+                                               DRM_FORMAT_MOD_LINEAR);
 }
 
 #ifdef DRI3
@@ -1340,7 +1612,8 @@ glamor_pixmap_from_fds_direct(ScreenPtr screen,
     } else {
         if (num_fds == 1) {
             ret = glamor_back_pixmap_from_fd_direct(pixmap, fds[0], width, height,
-                                                    _strides[0], depth, bpp);
+                                                    _strides[0], depth, bpp,
+                                                    DRM_FORMAT_MOD_INVALID);
         }
     }
 
@@ -1396,12 +1669,29 @@ glamor_pixmap_from_fds_gbm(ScreenPtr screen,
             ret = glamor_egl_create_textured_pixmap_from_gbm_bo(pixmap, bo, TRUE);
             gbm_bo_destroy(bo);
         }
+        if (!ret) {
+            /* NVIDIA's GBM refuses to import a LINEAR buffer (one of
+               another GPU); its EGL takes the dma-buf directly */
+            int istrides[GBM_MAX_PLANES], ioffsets[GBM_MAX_PLANES];
+
+            for (i = 0; i < num_fds; i++) {
+                istrides[i] = strides[i];
+                ioffsets[i] = offsets[i];
+            }
+            screen->ModifyPixmapHeader(pixmap, width, height, 0, 0, strides[0], NULL);
+            ret = glamor_egl_create_textured_pixmap_from_dma_bufs(pixmap, num_fds, fds,
+                                                                  width, height,
+                                                                  istrides, ioffsets,
+                                                                  import_data.format,
+                                                                  modifier);
+        }
     } else
 #endif
     {
         if (num_fds == 1) {
             ret = glamor_back_pixmap_from_fd_gbm(pixmap, fds[0], width, height,
-                                                 strides[0], depth, bpp);
+                                                 strides[0], depth, bpp,
+                                                 DRM_FORMAT_MOD_INVALID);
         }
     }
 
@@ -1454,7 +1744,8 @@ glamor_pixmap_from_fd_direct(ScreenPtr screen,
     pixmap = screen->CreatePixmap(screen, 0, 0, depth, 0);
 
     ret = glamor_back_pixmap_from_fd_direct(pixmap, fd, width, height,
-                                            stride, depth, bpp);
+                                            stride, depth, bpp,
+                                            DRM_FORMAT_MOD_INVALID);
 
     if (ret == FALSE) {
         dixDestroyPixmap(pixmap, 0);
@@ -1477,7 +1768,8 @@ glamor_pixmap_from_fd_gbm(ScreenPtr screen,
     pixmap = screen->CreatePixmap(screen, 0, 0, depth, 0);
 
     ret = glamor_back_pixmap_from_fd_gbm(pixmap, fd, width, height,
-                                         stride, depth, bpp);
+                                         stride, depth, bpp,
+                                         DRM_FORMAT_MOD_INVALID);
 
     if (ret == FALSE) {
         dixDestroyPixmap(pixmap, 0);
@@ -1747,6 +2039,7 @@ static void glamor_egl_pixmap_destroy(CallbackListPtr *pcbl, ScreenPtr pScreen, 
 
     BUG_RETURN(!pixmap_priv);
 
+    glamor_egl_free_external(pixmap);
     if (pixmap_priv->image) {
         eglDestroyImageKHR(glamor_egl->display, pixmap_priv->image);
         pixmap_priv->image = NULL;
@@ -1778,6 +2071,10 @@ glamor_egl_exchange_buffers(PixmapPtr front, PixmapPtr back)
 
     front_priv->image = temp_img;
     front_priv->used_modifiers = temp_mod;
+
+    GLuint temp_ext = back_priv->external_tex;
+    back_priv->external_tex = front_priv->external_tex;
+    front_priv->external_tex = temp_ext;
 
     glamor_set_pixmap_type(back, front_priv->type);
     glamor_set_pixmap_type(front, temp_type);
@@ -2258,6 +2555,8 @@ glamor_egl_screen_init(ScreenPtr screen, struct glamor_context *glamor_ctx)
     glamor_ctx->display = glamor_egl->display;
 
     glamor_ctx->make_current = glamor_egl_make_current;
+    glamor_get_screen_private(screen)->sync_external_pixmap =
+        glamor_egl_sync_external_pixmap;
 
     glamor_egl_set_glvnd_vendor(screen);
 #ifdef DRI3

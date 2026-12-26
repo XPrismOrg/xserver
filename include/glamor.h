@@ -312,6 +312,12 @@ extern _X_EXPORT Bool glamor_back_pixmap_from_fd(PixmapPtr pixmap,
                                                  CARD8 depth,
                                                  CARD8 bpp);
 
+/* glamor_egl_sync_external_pixmap: refresh a pixmap that wraps a buffer
+ * GL can only sample as an external texture (a linear buffer of another
+ * GPU, on NVIDIA) from that buffer. Does nothing for other pixmaps. Call
+ * it before reading such a pixmap, e.g. for each reverse PRIME update. */
+extern _X_EXPORT void glamor_egl_sync_external_pixmap(PixmapPtr pixmap);
+
 /* for xorgrdp */
 _X_EXPORT Bool glamor_get_formats(ScreenPtr screen,
                                   CARD32 *num_formats,

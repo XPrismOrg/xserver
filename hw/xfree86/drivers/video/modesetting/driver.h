@@ -198,6 +198,7 @@ typedef struct _modesettingRec {
         const char *(*egl_get_driver_name)(ScreenPtr);
         int (*egl_flush_fence_fd)(ScreenPtr);
         Bool (*egl_syncobj_supported)(ScreenPtr);
+        void (*egl_sync_external_pixmap)(PixmapPtr);
     } glamor;
 #endif
 } modesettingRec, *modesettingPtr;

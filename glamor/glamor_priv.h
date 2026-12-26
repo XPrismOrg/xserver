@@ -227,6 +227,9 @@ struct glamor_saved_procs {
 typedef struct glamor_screen_private {
     Bool is_gles;
     int glsl_version;
+    /* glamor_egl_sync_external_pixmap(), set by the EGL backend: refreshes
+       a pixmap whose texture is a copy of an external one */
+    void (*sync_external_pixmap)(PixmapPtr pixmap);
     Bool has_pack_invert;
     Bool has_fbo_blit;
     Bool has_map_buffer_range;
@@ -402,6 +405,11 @@ typedef struct glamor_pixmap_private {
     /* For DRI3 */
     EGLImageKHR image;
     Bool used_modifiers;
+    /* An imported buffer GL can only sample as GL_TEXTURE_EXTERNAL_OES
+       (on NVIDIA, a linear buffer of another GPU: the shared pixmap of
+       reverse PRIME). The pixmap's texture is a copy of it, made again by
+       glamor_egl_sync_external_pixmap(). 0: none. */
+    GLuint external_tex;
 
     /** block width of this large pixmap. */
     int block_w;

@@ -882,6 +882,19 @@ redisplay_dirty(ScreenPtr screen, PixmapDirtyUpdatePtr dirty, int *timeout)
 
     PixmapRegionInit(&pixregion, dirty->secondary_dst);
     DamageRegionAppend(&dirty->secondary_dst->drawable, &pixregion);
+
+#ifdef GLAMOR
+    /* reverse PRIME on NVIDIA: the shared pixmap is the primary GPU's
+       linear buffer, which glamor reads through a copy; bring it up to
+       date before copying from it */
+    if (screen->isGPU && dirty->src->type == DRAWABLE_PIXMAP) {
+        modesettingPtr ms_sink = modesettingPTR(xf86ScreenToScrn(screen));
+
+        if (ms_sink->drmmode.glamor && ms_sink->glamor.egl_sync_external_pixmap)
+            ms_sink->glamor.egl_sync_external_pixmap((PixmapPtr) dirty->src);
+    }
+#endif
+
     Bool copied = PixmapSyncDirtyHelper(dirty);
 
 #ifdef GLAMOR
@@ -1196,6 +1209,7 @@ load_glamor(ScrnInfoPtr pScrn)
     ms->glamor.egl_get_driver_name = LoaderSymbolFromModule(mod, "glamor_egl_get_driver_name");
     ms->glamor.egl_flush_fence_fd = LoaderSymbolFromModule(mod, "glamor_egl_flush_fence_fd");
     ms->glamor.egl_syncobj_supported = LoaderSymbolFromModule(mod, "glamor_egl_syncobj_supported");
+    ms->glamor.egl_sync_external_pixmap = LoaderSymbolFromModule(mod, "glamor_egl_sync_external_pixmap");
 
     return TRUE;
 }
