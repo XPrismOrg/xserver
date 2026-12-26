@@ -36,5 +36,8 @@ reject:
     return;
 
 pass:
-    param->status = Success;
+    /* leaves a denial by a hook that ran before: callbacks run newest
+       first, so a security module initialized after Xnamespace (SELinux)
+       has already decided */
+    return;
 }
