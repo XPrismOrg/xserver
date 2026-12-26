@@ -1065,15 +1065,9 @@ recv_willing_msg(struct sockaddr *from, int fromlen, unsigned length)
     XdmcpDisposeARRAY8(&status);
 }
 
-/*
- * Find the registered connection address that this host uses to reach the
- * manager. xdm connects to the first address in the REQUEST packet. On a host
- * with more than one interface (VPN, virtual networks) the first registered
- * address is frequently one that the manager cannot reach.
- *
- * Returns the index into ConnectionAddresses, or -1.
- */
-static int preferred_connection_index(void)
+/* The index into ConnectionAddresses of the local address of the route to
+   peer, or -1 */
+static int connection_index_for_route(const void *peer, socklen_t peerlen)
 {
     SOCKADDR_TYPE local;
     int fd;
@@ -1083,17 +1077,17 @@ static int preferred_connection_index(void)
     CARD16 type = 0;
     int i, ret = -1;
 
-    if (req_socklen == 0) {
+    if (peerlen == 0) {
         return -1;
     }
 
     /* connect() on a datagram socket sends nothing: it only makes the
        kernel select the route and thus the local address */
-    fd = socket(SOCKADDR_FAMILY(req_sockaddr), SOCK_DGRAM, 0);
+    fd = socket(((const struct sockaddr *) peer)->sa_family, SOCK_DGRAM, 0);
     if (fd < 0) {
         return -1;
     }
-    if (connect(fd, (struct sockaddr *) &req_sockaddr, req_socklen) == 0 &&
+    if (connect(fd, (const struct sockaddr *) peer, peerlen) == 0 &&
         getsockname(fd, (struct sockaddr *) &local, &locallen) == 0) {
         if (SOCKADDR_FAMILY(local) == AF_INET) {
             addr = &((struct sockaddr_in *) &local)->sin_addr;
@@ -1122,6 +1116,34 @@ static int preferred_connection_index(void)
             ret = i;
             break;
         }
+    }
+    return ret;
+}
+
+/*
+ * Find the registered connection address that this host uses to reach the
+ * manager. xdm connects to the first address in the REQUEST packet. On a host
+ * with more than one interface (VPN, virtual networks) the first registered
+ * address is frequently one that the manager cannot reach.
+ *
+ * The manager is the host that answered WILLING, but with -query it is the
+ * host named there: NAT can change the address the answer comes from (with
+ * Docker, a manager on the bridge's address seems to answer from another
+ * address of the host), and the route to that address is not the one xdm
+ * uses to connect back. With -broadcast and -indirect the answering host is
+ * the only one known.
+ *
+ * Returns the index into ConnectionAddresses, or -1.
+ */
+static int preferred_connection_index(void)
+{
+    int ret = -1;
+
+    if (XDM_INIT_STATE == XDM_QUERY && ManagerAddressLen > 0) {
+        ret = connection_index_for_route(&ManagerAddress, ManagerAddressLen);
+    }
+    if (ret < 0) {
+        ret = connection_index_for_route(&req_sockaddr, req_socklen);
     }
     return ret;
 }
