@@ -62,7 +62,8 @@ rendercheck_blend = [
     ['blend/Src', '-t blend -o src'],
     ['blend/Over', '-t blend -o over'],
 ]
-#A8 test failing on GLES 2.0 llvmpipe before mesa 23.
+#A8 test that failed on GLES 2.0 llvmpipe before mesa 23; it passes on the
+#Mesa of CI and of current distributions.
 rendercheck_a8 = [
     ['ca composite/Some/a8', '-t cacomposite -f a8r8g8b8,a8' + some_ops],
 ]
@@ -186,7 +187,7 @@ if get_option('xvfb')
         test_parameters = [
                 [rendercheck_tests, '', piglit_env, '', false],
                 [rendercheck_tests_gles2_success, '_gles2', gles20_env, '-gles2', false],
-                [rendercheck_a8, '_gles2', gles20_env, '-gles2', true],
+                [rendercheck_a8, '_gles2', gles20_env, '-gles2', false],
                 [rendercheck_tests_gles3, '_gles2', piglit_env, '-gles3', false]
             ]
 
