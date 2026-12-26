@@ -274,3 +274,24 @@ def test_xns_listen_inject_into(xserver, tmp_path):
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+
+X_XNS_CREATE_NAMESPACE = 2
+
+
+def _create_namespace(xserver, name):
+    mgr = _connect(xserver, ROOT)
+    op = mgr.query_extension("X-NAMESPACE").opcode
+    n = name.encode("latin-1")
+    body = struct.pack("<IIHxx", 0, 0, len(n)) + n + b"\0" * (-len(n) % 4)
+    return _errors_of(mgr, struct.pack("<BBH", op, X_XNS_CREATE_NAMESPACE,
+                                       1 + len(body) // 4) + body)
+
+
+def test_create_namespace_name_rules(xserver):
+    """'<' and '>' delimit the namespace in a renamed selection
+    ("<a>PRIMARY"): namespace "a>b" would share "<a>b>PRIMARY" with
+    selection "b>PRIMARY" of namespace "a"."""
+    assert _create_namespace(xserver, "fine.name-1") == []
+    for bad in ("a>b", "<a", "sp ace", "slash/", "hash#", "caf\xe9"):
+        assert _create_namespace(xserver, bad) == [15], bad      # BadName

@@ -49,16 +49,20 @@ static struct Xnamespace *perAppNamespace(struct Xnamespace *tmpl, const char *a
     }
 
     char name[XNS_NAME_MAX + 1];
+    int err = BadName;
     int n = snprintf(name, sizeof(name), "%s.%s", tmpl->name, appId);
-    if (n < 0 || (size_t) n >= sizeof(name) || XnsLookup(name, n)) {
+    ns = NULL;
+    if (n > 0 && (size_t) n < sizeof(name))
+        ns = XnsCreate(name, n, XnsCaps(tmpl), XNS_ATTR_TRANSIENT, &err);
+    if (!ns && err == BadName) {
+        /* too long, taken, or the template's name (from the config file,
+           which isn't checked) holds a character a name may not */
         static unsigned int serial;
         do {
             n = snprintf(name, sizeof(name), "app.%u", ++serial);
         } while (XnsLookup(name, n));
+        ns = XnsCreate(name, n, XnsCaps(tmpl), XNS_ATTR_TRANSIENT, &err);
     }
-
-    int err;
-    ns = XnsCreate(name, n, XnsCaps(tmpl), XNS_ATTR_TRANSIENT, &err);
     if (!ns)
         return &ns_anon;
     ns->xpcaps = tmpl->xpcaps;

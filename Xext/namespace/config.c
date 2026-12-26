@@ -380,9 +380,12 @@ int XnsAddToken(struct Xnamespace *ns, const char *proto, size_t protolen,
  * @brief Validate a namespace name coming off the wire.
  *
  * Config-file input is trusted and does not go through this. Rejects empty
- * or over-long names and any non-printable, whitespace, '#' (comment) or '/'
- * (reserved for future nesting) characters, so a protocol-created name stays
- * expressible in the config file.
+ * or over-long names and anything but printable ASCII; whitespace, '#'
+ * (comment) and '/' (reserved for future nesting), so a protocol-created
+ * name stays expressible in the config file; and '<' and '>', which
+ * delimit the namespace in a renamed selection ("<ns>PRIMARY",
+ * hook-selection.c): namespace "a>b" would share "<a>b>PRIMARY" with
+ * selection "b>PRIMARY" of namespace "a".
  *
  * @param name pointer to the name bytes
  * @param len  number of bytes
@@ -394,9 +397,7 @@ static int validateName(const char *name, size_t len)
         return BadName;
     for (size_t i = 0; i < len; i++) {
         unsigned char c = (unsigned char) name[i];
-        /* printable, no whitespace/control, no '#' (comment) or '/' (reserved
-           for future nesting) - keeps protocol names config-file expressible */
-        if (c <= ' ' || c == 0x7f || c == '#' || c == '/')
+        if (c <= ' ' || c >= 0x7f || c == '#' || c == '/' || c == '<' || c == '>')
             return BadName;
     }
     return Success;

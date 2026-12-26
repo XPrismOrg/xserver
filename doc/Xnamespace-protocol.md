@@ -112,6 +112,9 @@ Name rules (violations return `BadName`):
    protocol-created name remains expressible in `namespace.conf` (the
    config parser splits on whitespace and treats `#` as a comment).
    Implementations reject other characters with `BadName`.
+ * Must not contain `<` or `>`. A confined namespace's selections are
+   kept apart by renaming them `<name>SELECTION`; a `>` in a name would
+   let two namespaces end up with the same renamed selection.
 
 `BadName` (core error 15) is reused as the single name-related error:
 malformed, reserved-delimiter, duplicate-on-create, or no-such-namespace.
@@ -609,7 +612,8 @@ from everyone else and `hook-ext-dispatch.c` refuses their requests with
 locking is needed.
 
 Names are printable ASCII without whitespace, `#` (which starts a comment
-in the config file) or `/` (kept for nesting), at most 255 bytes, so a
+in the config file), `/` (kept for nesting) or `<` and `>` (which delimit
+the namespace in a renamed selection), at most 255 bytes, so a
 name created through the protocol can also be written in the config
 file. A `DeleteNamespace` that races with a transient namespace removing
 itself gets `BadName`; the namespace is gone either way.
