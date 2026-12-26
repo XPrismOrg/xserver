@@ -1,6 +1,9 @@
 ### xprism-xserver 26.12.07
 
+glamor, modesetting: a monitor on an NVIDIA GPU while another GPU draws the desktop (reverse PRIME: a laptop's HDMI port wired to the NVIDIA GPU, a monitor plugged into the RTX of a desktop with an iGPU) showed the desktop cut into stripes, or black; it shows it right now
+glamor: a NVIDIA driver that gives no GL_RENDERER no longer crashes the server
 fixes from XLibre: XDMCP sends the display manager every address of the computer, not only the last one, and first the one that has the route to it
+xdmcp: with -query, that is the route to the manager named there, also behind NAT (on a computer with Docker the wrong address came first)
 fixes from XLibre: RENDER works on screens of depth 8 again
 fixes from XLibre: the build no longer loses the predefined atoms when GREP_OPTIONS forces colours; log file names are not kept after they are freed
 ci: the RENDER conformance tests (rendercheck) run again; they were left out silently
