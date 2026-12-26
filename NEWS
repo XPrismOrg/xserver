@@ -1,3 +1,8 @@
+### xprism-xserver 26.12.07.01
+
+security: Xnamespace: a denial by another security module (SELinux) was undone when Xnamespace itself allowed the request, for extensions, resources, events sent to other clients and server requests; it stands now
+xnamespace: namespace names with '<', '>' or characters outside ASCII are refused; per-application namespaces of such applications get the name app.N instead
+
 ### xprism-xserver 26.12.07
 
 glamor, modesetting: a monitor on an NVIDIA GPU while another GPU draws the desktop (reverse PRIME: a laptop's HDMI port wired to the NVIDIA GPU, a monitor plugged into the RTX of a desktop with an iGPU) showed the desktop cut into stripes, or black; it shows it right now
