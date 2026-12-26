@@ -2226,7 +2226,8 @@ glamor_egl_set_glvnd_vendor(ScreenPtr screen)
     if (!glamor_egl->glvnd_vendor) {
         if (renderer && (strstr(renderer, "NVIDIA") && strstr(renderer, "zink Vulkan") == NULL ) ) {
             glamor_set_glvnd_vendor(screen, "nvidia");
-        } else if (vendor && (strstr(vendor, "NVIDIA") && strstr(renderer, "Mesa") == NULL )) {
+        } else if (vendor && strstr(vendor, "NVIDIA") &&
+                   (!renderer || strstr(renderer, "Mesa") == NULL)) {
             glamor_set_glvnd_vendor(screen, "nvidia");
         } else {
             glamor_set_glvnd_vendor(screen, "mesa");
