@@ -638,8 +638,13 @@ ProcessCommandLine(int argc, char *argv[])
                 UseMsg();
         }
         else if (strcmp(argv[i],"-noreset") == 0){
-            ErrorF("Ignoring -noreset: the server no longer resets when its last client leaves, so it is not needed "
-                   "(removed in XLibre, which XPrism is based on; see https://github.com/orgs/X11Libre/discussions/424)\n");
+            /* It still undoes an earlier -terminate, as in X.Org: display
+             * managers add it to arguments that came from somewhere else. */
+            if (dispatchExceptionAtReset & DE_TERMINATE)
+                dispatchExceptionAtReset = 0;
+            else
+                ErrorF("Ignoring -noreset: the server no longer resets when its last client leaves, so it is not needed "
+                       "(removed in XLibre, which XPrism is based on; see https://github.com/orgs/X11Libre/discussions/424)\n");
         }
         else if(strcmp(argv[i],"-reset") == 0){
             ErrorF("Ignoring -reset: the server no longer resets when its last client leaves "

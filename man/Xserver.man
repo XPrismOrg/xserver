@@ -257,6 +257,9 @@ with
 This option may be issued multiple times to enable listening to different
 transport types.
 .TP 8
+.B \-noreset
+the server never resets when its last client connection is closed, so this
+only overrides a previous
 .B \-terminate
 command line option.
 .TP 8
@@ -302,7 +305,8 @@ pointer acceleration should take effect).
 .TP 8
 .BR \-terminate " ["\c
 .IR  delay ]
-causes the server to terminate at server reset, instead of continuing to run.
+causes the server to terminate when its last client connection is closed,
+instead of continuing to run.
 This overrides a previous
 .B \-noreset
 command line option.
