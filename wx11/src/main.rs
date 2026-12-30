@@ -29,7 +29,9 @@ mod xim;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::net::Shutdown;
 use std::os::fd::AsFd as _;
+use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -353,6 +355,28 @@ struct ClientState {
     compositor: CompositorClientState,
     /// set for clients that came through a security context (a sandbox)
     sandbox: Option<SecurityContext>,
+    /// its connection, to end it from our side
+    stream: Option<UnixStream>,
+}
+
+impl ClientState {
+    fn new(stream: &UnixStream, sandbox: Option<SecurityContext>) -> std::io::Result<Self> {
+        Ok(ClientState {
+            sandbox,
+            stream: Some(stream.try_clone()?),
+            ..Default::default()
+        })
+    }
+
+    /// As if the client had left: the Wayland library then drops it when
+    /// it reads next. Its own kill_client() waits for a request of another
+    /// client.
+    fn hang_up(&self) {
+        if let Some(stream) = &self.stream {
+            // it fails only if the client is gone already
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
 }
 
 /// which X connection (by address): pastes are answered on the one that
@@ -1368,9 +1392,20 @@ impl State {
     }
 
     /// drop the X connections of Wayland clients that are gone (X then
-    /// destroys their windows)
+    /// destroys their windows), and the Wayland clients whose X connection
+    /// is gone: the X server ended it, as xkill does
     fn drop_gone_clients(&mut self) {
         let dh = self.dh.clone();
+        for (id, (conn, _)) in &self.clients {
+            if !conn.lost() {
+                continue;
+            }
+            if let Ok(data) = dh.backend_handle().get_client_data(id.clone()) {
+                if let Some(client) = data.downcast_ref::<ClientState>() {
+                    client.hang_up();
+                }
+            }
+        }
         let gone: Vec<ClientId> = self
             .clients
             .keys()
@@ -3077,11 +3112,9 @@ impl SecurityContextHandler for State {
     /// marked, and get their X connection on --sandbox-display
     fn context_created(&mut self, source: SecurityContextListenerSource, context: SecurityContext) {
         let added = self.handle.insert_source(source, move |stream, _, state| {
-            let data = ClientState {
-                sandbox: Some(context.clone()),
-                ..Default::default()
-            };
-            if let Err(e) = state.dh.insert_client(stream, Arc::new(data)) {
+            let added = ClientState::new(&stream, Some(context.clone()))
+                .and_then(|data| state.dh.insert_client(stream, Arc::new(data)));
+            if let Err(e) = added {
                 eprintln!("wx11: cannot add a sandboxed client: {e}");
             }
         });
@@ -3173,10 +3206,9 @@ fn main() {
     let handle = event_loop.handle();
     handle
         .insert_source(socket, |stream, _, state| {
-            if let Err(e) = state
-                .dh
-                .insert_client(stream, Arc::new(ClientState::default()))
-            {
+            let added = ClientState::new(&stream, None)
+                .and_then(|data| state.dh.insert_client(stream, Arc::new(data)));
+            if let Err(e) = added {
                 eprintln!("wx11: cannot add a client: {e}");
             }
         })

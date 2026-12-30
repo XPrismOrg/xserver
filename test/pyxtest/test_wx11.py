@@ -34,6 +34,7 @@ X_GET_WINDOW_ATTRIBUTES, X_GET_GEOMETRY, X_QUERY_TREE = 3, 14, 15
 X_GET_PROPERTY, X_SEND_EVENT, X_CONFIGURE_WINDOW = 20, 25, 12
 X_GET_IMAGE, X_GET_INPUT_FOCUS = 73, 43
 X_SET_INPUT_FOCUS = 42
+X_KILL_CLIENT = 113
 CLIENT_MESSAGE = 33
 KEY_PRESS, KEY_RELEASE, BUTTON_PRESS, BUTTON_RELEASE, MOTION_NOTIFY = 2, 3, 4, 5, 6
 # X keycodes (evdev + 8) and the evdev codes Wayland clients get
@@ -278,6 +279,46 @@ def test_two_clients_two_windows(xserver, client):
         while _pixel(conn, win, 5, 5) != color and time.monotonic() < end:
             time.sleep(0.05)
         assert _pixel(conn, win, 5, 5) == color
+
+
+def _ends(proc, timeout=5.0):
+    """whether proc ends by itself"""
+    try:
+        proc.p.wait(timeout)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
+def test_wx11_ends_with_its_server(xserver):
+    """Without anything to send, too: a WX11 left behind would keep the name
+    of its socket from the one of the next session."""
+    runtime = tempfile.mkdtemp(prefix="wx11-")
+    server = XServerProcess(server_type="xvfb", asan=xserver.asan)
+    server.start()
+    proc = Proc([str(WX11)], dict(os.environ, DISPLAY=f":{server.display_num}", XDG_RUNTIME_DIR=runtime))
+    try:
+        assert (proc.line() or "").startswith("WAYLAND_DISPLAY="), proc.stderr()
+        server.stop()
+        assert _ends(proc), "WX11 still runs"
+        assert "lost the X server" in proc.stderr()
+    finally:
+        proc.stop()
+        server.stop()
+        shutil.rmtree(runtime, ignore_errors=True)
+
+
+def test_a_killed_client_ends(xserver, client):
+    """xkill ends the application, and only that one"""
+    conn = RawX11Connection(xserver.display_num)
+    doomed, other = client("--title", "doomed"), client("--title", "other")
+    win = _window_named(conn, "doomed")
+    assert win and _window_named(conn, "other")
+    conn.send_request(struct.pack("<BxHI", X_KILL_CLIENT, 2, win))
+    assert _ends(doomed), "the Wayland client still runs without its window"
+    assert other.p.poll() is None
+    late = client("--title", "late")
+    assert _window_named(conn, "late"), late.stderr()
 
 
 class Input:

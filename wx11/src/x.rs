@@ -2,7 +2,7 @@
 //
 // The X side of WX11: one X window per Wayland toplevel.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::os::fd::{AsFd, OwnedFd};
 
@@ -203,6 +203,8 @@ pub struct XSide {
     /// by device: how to read raw events of the ones with absolute axes
     absolute: RefCell<HashMap<u16, [Option<Absolute>; 2]>>,
     conn: RustConnection,
+    /// the X server has closed the connection, or is gone
+    lost: Cell<bool>,
     /// DRI3 1.2 and Present 1.2: dma-buf buffers become pixmaps, shown
     /// with PresentPixmap
     gpu: bool,
@@ -411,6 +413,7 @@ impl XSide {
             );
         }
         Ok(XSide {
+            lost: Cell::new(false),
             touch,
             absolute: RefCell::default(),
             gpu,
@@ -932,8 +935,18 @@ impl XSide {
     }
 
     /// send what is queued; false once the connection is gone
+    /// send the requests; false once the connection is lost
     pub fn flush(&self) -> bool {
-        self.conn.flush().is_ok()
+        if self.conn.flush().is_err() {
+            self.lost.set(true);
+        }
+        !self.lost()
+    }
+
+    /// Reading finds this too: with nothing to send, flush() alone would
+    /// never notice.
+    pub fn lost(&self) -> bool {
+        self.lost.get()
     }
 
     /// the event mask of every window WX11 shows
@@ -1778,7 +1791,15 @@ impl XSide {
 
     pub fn events(&self) -> Vec<Event> {
         let mut out = Vec::new();
-        while let Ok(Some(ev)) = self.conn.poll_for_event() {
+        loop {
+            let ev = match self.conn.poll_for_event() {
+                Ok(Some(ev)) => ev,
+                Ok(None) => break,
+                Err(_) => {
+                    self.lost.set(true);
+                    break;
+                }
+            };
             match ev {
                 XEvent::XfixesSelectionNotify(s) if self.which(s.selection).is_some() => {
                     let owner = (s.owner != x11rb::NONE).then_some(s.owner);
