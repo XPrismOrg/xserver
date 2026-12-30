@@ -1,3 +1,11 @@
+### xprism-xserver 26.12.2027
+
+Happy New Year! The last release of 2026; the next one comes in 2027
+
+wx11: it ends together with its X server also when it has nothing to send; one left behind used the CPU all the time and kept the socket's name from the next session
+wx11: a Wayland application whose window's X connection is ended (xkill) ends too, instead of running on without a window
+build: the last release of a year can have the next year for its number
+
 ### xprism-xserver 26.12.07.02
 
 os: -noreset overrides an earlier -terminate again, as in X.Org; on NixOS, with display managers that add -noreset, the server ended with the first program of the session and the user was back at the login screen

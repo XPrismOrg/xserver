@@ -1,6 +1,7 @@
 # XPrism versions are YY.MM.NN[.PP]: year, month, the release of that
 # month (01-09), and an optional patch (01-99), e.g. 26.11.01 and
-# 26.11.01.01. Keep a pre-release suffix such as "-rc1" out of the numbers.
+# 26.11.01.01. The last one of a year can have the next year instead of its
+# number, 26.12.2027. Keep a pre-release suffix such as "-rc1" out of the numbers.
 version_number = meson.project_version().split('-')[0]
 version_suffix = meson.project_version().replace(version_number, '')
 version_split = version_number.split('.')
@@ -9,8 +10,15 @@ if version_split.length() not in [3, 4]
 endif
 year = version_split[0].to_int()
 month = version_split[1].to_int()
-release_of_month = version_split[2].to_int()
-patch_release = version_split.length() == 4 ? version_split[3].to_int() : 0
+new_year = version_split.length() == 3 and month == 12 and version_split[2] == '@0@'.format(2000 + year + 1)
+if new_year
+    # the last one that December has numbers for
+    release_of_month = 9
+    patch_release = 99
+else
+    release_of_month = version_split[2].to_int()
+    patch_release = version_split.length() == 4 ? version_split[3].to_int() : 0
+endif
 if month < 1 or month > 12 or release_of_month < 1 or release_of_month > 9 or patch_release > 99
     error('version @0@: the month must be 1-12, the release 01-09 and the patch 00-99'.format(version_number))
 endif
