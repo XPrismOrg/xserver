@@ -1,3 +1,7 @@
+### xprism-xserver 26.12.07.02
+
+os: -noreset overrides an earlier -terminate again, as in X.Org; on NixOS, with display managers that add -noreset, the server ended with the first program of the session and the user was back at the login screen
+
 ### xprism-xserver 26.12.07.01
 
 security: Xnamespace: a denial by another security module (SELinux) was undone when Xnamespace itself allowed the request, for extensions, resources, events sent to other clients and server requests; it stands now

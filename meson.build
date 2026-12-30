@@ -6,10 +6,10 @@ project('xserver', 'c',
         ],
         # YY.MM.NN, or YY.MM.NN.PP for a patch release: the NNth release
         # of that month (include/meson.build checks the ranges)
-        version: '26.12.07.01',
+        version: '26.12.07.02',
         meson_version: '>= 0.61.0',
 )
-release_date = '2026-12-26'
+release_date = '2026-12-30'
 
 cc = meson.get_compiler('c')
 
