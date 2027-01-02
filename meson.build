@@ -5,12 +5,11 @@ project('xserver', 'c',
             'warning_level=1',
         ],
         # YY.MM.NN, or YY.MM.NN.PP for a patch release: the NNth release
-        # of that month; 26.12.2027 is the last one of 2026
-        # (include/meson.build checks the ranges)
-        version: '26.12.2027',
+        # of that month (include/meson.build checks the ranges)
+        version: '27.01.01',
         meson_version: '>= 0.61.0',
 )
-release_date = '2026-12-30'
+release_date = '2027-01-02'
 
 cc = meson.get_compiler('c')
 

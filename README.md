@@ -37,9 +37,8 @@ adds the features below. [CHANGES-FROM-XORG.md](CHANGES-FROM-XORG.md)
 lists every difference from the X.Org Server, including what was
 removed.
 
-The current version is **26.12.2027**. Versions are `YY.MM.NN`, the NNth
-release of that month, with `.PP` added for patch releases (`26.11.01.01`). The last
-release of a year can have the next year for its number, as this one.
+The current version is **27.01.01**. Versions are `YY.MM.NN`, the NNth
+release of that month, with `.PP` added for patch releases (`26.11.01.01`).
 
 ## Screenshots
 
@@ -235,7 +234,7 @@ __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia glxinfo -B
 
 ## Status
 
-The current version is **26.12.2027**.
+The current version is **27.01.01**.
 
 Every push is built and tested in CI. On Linux this is the full test
 suite: XPrism's own tests,
@@ -292,7 +291,7 @@ form](https://github.com/XPrismOrg/xserver/security/advisories/new).
 ## License
 
 XPrism is distributed under the MIT/X11 license, as are the X.Org Server
-and XLibre. XPrism's own work is Copyright © 2026 Nexoniarz and XPrismOrg. See
+and XLibre. XPrism's own work is Copyright © 2026-2027 Nexoniarz and XPrismOrg. See
 [COPYING](COPYING) for the full terms and copyright notices.
 
 X Window System is a trademark of The Open Group.
