@@ -95,6 +95,7 @@ use smithay::wayland::shell::xdg::{
     XdgShellState, XdgToplevelSurfaceData,
 };
 use smithay::wayland::shm::{with_buffer_contents, ShmHandler, ShmState};
+use smithay::reexports::wayland_server::BindError;
 use smithay::wayland::socket::ListeningSocketSource;
 use smithay::wayland::viewporter::ViewporterState;
 use std::collections::VecDeque;
@@ -3124,6 +3125,21 @@ impl SecurityContextHandler for State {
     }
 }
 
+/// How many sockets to try; as many as libwayland does for wayland-N.
+const SOCKET_NAMES: u32 = 32;
+
+/// The first free wx11-N. Not wayland-N: programs look for wayland-0 even
+/// without WAYLAND_DISPLAY, and would take the X11 session for a Wayland one.
+fn first_free_socket() -> Result<ListeningSocketSource, BindError> {
+    for n in 0..SOCKET_NAMES {
+        match ListeningSocketSource::with_name(&format!("wx11-{n}")) {
+            Err(BindError::AlreadyInUse) => continue,
+            other => return other,
+        }
+    }
+    Err(BindError::AlreadyInUse)
+}
+
 fn usage() -> ! {
     eprintln!(
         "usage: wx11 [--display DISPLAY] [--socket NAME] [--sandbox-display DISPLAY]\n\
@@ -3131,7 +3147,7 @@ fn usage() -> ! {
          \n\
          Shows the windows of Wayland applications as X11 windows on the X\n\
          server DISPLAY (default: $DISPLAY). Listens on the Wayland socket NAME\n\
-         in $XDG_RUNTIME_DIR (default: the first free wayland-N) and prints\n\
+         in $XDG_RUNTIME_DIR (default: the first free wx11-N) and prints\n\
          WAYLAND_DISPLAY=NAME once it accepts clients. Each Wayland client gets\n\
          an X connection of its own; clients of a sandbox (wp_security_context_v1)\n\
          connect to the sandbox display instead, e.g. an XPrism namespace socket,\n\
@@ -3193,7 +3209,7 @@ fn main() {
 
     let socket = match socket_name {
         Some(name) => ListeningSocketSource::with_name(&name),
-        None => ListeningSocketSource::new_auto(),
+        None => first_free_socket(),
     };
     let socket = match socket {
         Ok(s) => s,

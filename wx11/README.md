@@ -10,13 +10,18 @@ split packages, the development package):
 
 ```
 cargo build --release
-DISPLAY=:0 target/release/wx11            # prints WAYLAND_DISPLAY=wayland-N
-WAYLAND_DISPLAY=wayland-N some-wayland-app
+DISPLAY=:0 target/release/wx11            # prints WAYLAND_DISPLAY=wx11-N
+WAYLAND_DISPLAY=wx11-N some-wayland-app
 ```
 
 Options: `--display DISPLAY` (default `$DISPLAY`), `--socket NAME` (in
-`$XDG_RUNTIME_DIR`, default the first free `wayland-N`), `--sandbox-display
+`$XDG_RUNTIME_DIR`, default the first free `wx11-N`), `--sandbox-display
 DISPLAY` (see below).
+
+The socket is not called `wayland-N`, because many programs look for
+`wayland-0` even when `WAYLAND_DISPLAY` is not set: toolkits would leave X11,
+and tools such as fastfetch would report a Wayland session. Give the name
+only to the applications that need Wayland.
 
 ## Security
 

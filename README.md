@@ -218,8 +218,8 @@ xinit /usr/bin/startxfce4 -- /usr/local/bin/Xorg :1 vt2
 their own cursors and window controls:
 
 ```sh
-wx11/target/release/wx11 &        # prints WAYLAND_DISPLAY=wayland-N
-WAYLAND_DISPLAY=wayland-N foot     # the name it printed
+wx11/target/release/wx11 &        # prints WAYLAND_DISPLAY=wx11-N
+WAYLAND_DISPLAY=wx11-N foot        # the name it printed
 ```
 
 ### NVIDIA as a render GPU
