@@ -61,6 +61,13 @@
 // wp_fractional_scale_v1), --buffer-scale N with buffers N times as large.
 // --checker makes every other pixel of the buffers black.
 // "output scale N" is the wl_output's.
+// --shadow L,R,T,B draws a black shadow around the window, which has --size,
+// and calls only the window its geometry; input goes through the shadow.
+// --step N keeps to sizes that are multiples of N, as a terminal does, and
+// --min WxH and --max WxH tell the limits of the size. --decoration
+// client|server asks for that title bar (xdg-decoration); "decoration client"
+// and "decoration server" say what was agreed. "activated" comes with a
+// configure of the active window.
 //
 //   wx11-test-client [--title T] [--app-id ID] [--color RRGGBB] [--size WxH]
 //                    [--popup WxH+X+Y [--popup-color RRGGBB] [--grab] [--popup-slide]]
@@ -71,6 +78,7 @@
 //                    [--lock | --confine] [--oneshot] [--hint X,Y] [--idle-inhibit]
 //                    [--fractional | --buffer-scale N] [--checker]
 //                    [--text X,Y,W,H [--password]]
+//                    [--shadow L,R,T,B] [--step N] [--min WxH] [--max WxH] [--decoration WHO]
 //                    [--dmabuf CARD [--frames N] [--dmabuf-bad]]
 
 use std::fs::File;
@@ -111,6 +119,9 @@ use wayland_protocols::wp::text_input::zv3::client::{
     zwp_text_input_manager_v3, zwp_text_input_v3,
 };
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
+use wayland_protocols::xdg::decoration::zv1::client::{
+    zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1,
+};
 use wayland_protocols::xdg::shell::client::{
     xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
 };
@@ -134,6 +145,37 @@ struct SubSpec {
     desync: bool,
     recolor: Option<u32>,
     input_none: bool,
+}
+
+/// --shadow, --step, --min, --max, --decoration
+#[derive(Default)]
+struct Window {
+    /// left, right, top, bottom
+    shadow: [i32; 4],
+    step: i32,
+    min: Option<(i32, i32)>,
+    max: Option<(i32, i32)>,
+    decoration: Option<zxdg_toplevel_decoration_v1::Mode>,
+    manager: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
+}
+
+impl Window {
+    fn has_shadow(&self) -> bool {
+        self.shadow != [0; 4]
+    }
+
+    /// the size of the surface for a window of this size
+    fn surface(&self, (w, h): (i32, i32)) -> (i32, i32) {
+        let [left, right, top, bottom] = self.shadow;
+        (w + left + right, h + top + bottom)
+    }
+
+    /// the size this client takes when asked for (w, h)
+    fn taken(&self, (w, h): (i32, i32)) -> (i32, i32) {
+        let step = self.step.max(1);
+        let keep = |v: i32| (v / step * step).max(step);
+        (keep(w), keep(h))
+    }
 }
 
 /// --lock, --confine, --oneshot, --hint
@@ -249,6 +291,7 @@ impl Dispatch<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for App {
 
 delegate_noop!(App: ignore wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
 delegate_noop!(App: ignore wp_viewporter::WpViewporter);
+delegate_noop!(App: ignore zxdg_decoration_manager_v1::ZxdgDecorationManagerV1);
 delegate_noop!(App: ignore wp_viewport::WpViewport);
 delegate_noop!(App: ignore zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1);
 delegate_noop!(App: ignore zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1);
@@ -398,6 +441,7 @@ impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for App {
 
 struct App {
     scaling: Scaling,
+    window: Window,
     text: Text,
     subcompositor: Option<wl_subcompositor::WlSubcompositor>,
     sub_spec: Option<SubSpec>,
@@ -658,6 +702,18 @@ impl App {
             child.commit();
             self.sub = Some((child, sub));
         }
+        if let Some(xs) = self
+            .xdg_surface
+            .clone()
+            .filter(|_| self.window.has_shadow())
+        {
+            let [left, _, top, _] = self.window.shadow;
+            xs.set_window_geometry(left, top, self.size.0, self.size.1);
+            let region = self.compositor.as_ref().unwrap().create_region(qh, ());
+            region.add(left, top, self.size.0, self.size.1);
+            surface.set_input_region(Some(&region));
+            region.destroy();
+        }
         self.paint(&surface, self.size, self.color, false, qh);
     }
 
@@ -778,12 +834,27 @@ impl App {
             return;
         }
         let shown = (w, h);
-        let (w, h) = self.scaling.buffer(surface, shown, qh);
+        let shadow = !popup && self.window.has_shadow();
+        let all = match shadow {
+            true => self.window.surface(shown),
+            false => shown,
+        };
+        let (w, h) = self.scaling.buffer(surface, all, qh);
         let stride = w * 4;
         let len = (stride * h) as usize;
         let file = shm_file(len);
         {
-            let data = self.scaling.pixels((w, h), color);
+            let mut data = self.scaling.pixels((w, h), color);
+            if shadow {
+                // half transparent black around the window (not scaled)
+                let [left, right, top, bottom] = self.window.shadow;
+                for (i, pixel) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let (x, y) = (i as i32 % w, i as i32 / w);
+                    if x < left || y < top || x >= w - right || y >= h - bottom {
+                        *pixel = [0, 0, 0, 0x80];
+                    }
+                }
+            }
             (&file).write_all(&data).expect("shm write");
         }
         let shm = self.shm.as_ref().unwrap();
@@ -879,6 +950,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
                 "zwp_text_input_manager_v3" => {
                     app.text.manager = Some(registry.bind(name, 1, qh, ()))
                 }
+                "zxdg_decoration_manager_v1" => {
+                    app.window.manager = Some(registry.bind(name, 1, qh, ()))
+                }
                 "wp_viewporter" => app.scaling.viewporter = Some(registry.bind(name, 1, qh, ())),
                 "zwp_idle_inhibit_manager_v1" => {
                     app.idle_manager = Some(registry.bind(name, 1, qh, ()))
@@ -938,7 +1012,7 @@ impl Dispatch<xdg_surface::XdgSurface, bool> for App {
             }
             if let Some((w, h)) = app.asked.take() {
                 if w > 0 && h > 0 {
-                    app.size = (w, h);
+                    app.size = app.window.taken((w, h));
                 }
             }
             app.draw(qh);
@@ -961,11 +1035,12 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for App {
                 height,
                 states,
             } => {
-                // 1 maximized, 2 fullscreen
+                // 1 maximized, 2 fullscreen, 4 activated
                 for s in states.as_chunks::<4>().0 {
                     match u32::from_ne_bytes(*s) {
                         1 => say("maximized".into()),
                         2 => say("fullscreen".into()),
+                        4 => say("activated".into()),
                         _ => {}
                     }
                 }
@@ -1021,6 +1096,26 @@ impl Dispatch<wl_callback::WlCallback, (i32, i32, bool)> for App {
             }
             if app.popup_spec.as_ref().is_some_and(|p| !p.grab) {
                 app.open_popup(qh, None);
+            }
+        }
+    }
+}
+
+impl Dispatch<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1, ()> for App {
+    fn event(
+        _: &mut App,
+        _: &zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
+        event: zxdg_toplevel_decoration_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        if let zxdg_toplevel_decoration_v1::Event::Configure { mode } = event {
+            match mode.into_result() {
+                Ok(zxdg_toplevel_decoration_v1::Mode::ClientSide) => {
+                    say("decoration client".into())
+                }
+                _ => say("decoration server".into()),
             }
         }
     }
@@ -1731,6 +1826,7 @@ fn main() {
     let mut touch = false;
     let mut dmabuf = None;
     let mut frames = 0;
+    let mut window = Window::default();
     let mut args = std::env::args().skip(1).peekable();
     while let Some(a) = args.next() {
         // --grab takes no value
@@ -1852,6 +1948,26 @@ fn main() {
             "--dmabuf-bad" => {
                 dmabuf.as_mut().expect("--dmabuf first").bad = true;
                 continue;
+            }
+            "--shadow" => {
+                let sides: Vec<i32> = v.split(',').filter_map(|n| n.parse().ok()).collect();
+                window.shadow = sides.try_into().expect("--shadow L,R,T,B");
+            }
+            "--step" => window.step = v.parse().expect("--step N"),
+            "--min" | "--max" => {
+                let (w, h) = v.split_once('x').expect("--min, --max WxH");
+                let size = Some((w.parse().expect("width"), h.parse().expect("height")));
+                match a.as_str() {
+                    "--min" => window.min = size,
+                    _ => window.max = size,
+                }
+            }
+            "--decoration" => {
+                window.decoration = Some(match v.as_str() {
+                    "client" => zxdg_toplevel_decoration_v1::Mode::ClientSide,
+                    "server" => zxdg_toplevel_decoration_v1::Mode::ServerSide,
+                    _ => panic!("--decoration client|server"),
+                })
             }
             "--frames" => frames = v.parse().expect("--frames N"),
             "--drop" => drop_target = true,
@@ -1983,6 +2099,7 @@ fn main() {
         move_me,
         lock,
         text,
+        window,
         scaling: Scaling {
             fractional,
             scale: 0,
@@ -2053,6 +2170,18 @@ fn main() {
     }
     if fullscreen {
         top.set_fullscreen(None);
+    }
+    if let Some((w, h)) = app.window.min {
+        top.set_min_size(w, h);
+    }
+    if let Some((w, h)) = app.window.max {
+        top.set_max_size(w, h);
+    }
+    if let Some(mode) = app.window.decoration {
+        let manager = app.window.manager.as_ref();
+        let manager = manager.expect("no zxdg_decoration_manager_v1");
+        let decoration = manager.get_toplevel_decoration(&top, &qh, ());
+        decoration.set_mode(mode);
     }
     surface.commit();
     app.surface = Some(surface);

@@ -50,6 +50,12 @@ pub fn to_logical_size((w, h): (u32, u32), scale: f64) -> (i32, i32) {
     (up(w), up(h))
 }
 
+/// a size in the clients' units, in pixels
+pub fn in_pixels((w, h): (i32, i32), scale: f64) -> (i64, i64) {
+    let px = |v: i32| ((f64::from(v) * scale).round() as i64).max(1);
+    (px(w), px(h))
+}
+
 /// how a surface shows its buffer
 #[derive(Clone, Copy)]
 pub struct View {
@@ -126,8 +132,7 @@ impl View {
 
     /// its size in pixels
     pub fn pixels(&self, scale: f64) -> (i64, i64) {
-        let px = |v: i32| ((f64::from(v) * scale).round() as i64).max(1);
-        (px(self.size.0), px(self.size.1))
+        in_pixels(self.size, scale)
     }
 
     /// are the buffer's w x h pixels those on the screen?
@@ -298,7 +303,7 @@ impl State {
         }
         for t in self.toplevels.values() {
             if t.window.is_some() {
-                let size = to_logical_size(t.x_size, scale);
+                let size = t.asked_size(t.x_size, scale);
                 t.surface.with_pending_state(|s| s.size = Some(size.into()));
                 t.surface.send_pending_configure();
             }

@@ -7,13 +7,15 @@ use std::collections::{HashMap, HashSet};
 use std::os::fd::{AsFd, OwnedFd};
 
 use x11rb::connection::{Connection, RequestConnection};
+use x11rb::properties::WmSizeHints;
 use x11rb::protocol::screensaver::ConnectionExt as _;
+use x11rb::protocol::shape::SK;
 use x11rb::protocol::xfixes::{ConnectionExt as _, SelectionEventMask};
 use x11rb::protocol::xinput::{self, ConnectionExt as _, XIEventMask};
 use x11rb::protocol::xproto::{
     AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ColormapAlloc, ConfigureWindowAux,
-    ConnectionExt, CreateGCAux, CreateWindowAux, EventMask, GrabMode, GrabStatus, ImageFormat,
-    NotifyDetail, NotifyMode, PropMode, Property, VisualClass, WindowClass,
+    ConnectionExt, CreateGCAux, CreateWindowAux, EventMask, GrabMode, GrabStatus, Gravity,
+    ImageFormat, NotifyDetail, NotifyMode, PropMode, Property, Rectangle, VisualClass, WindowClass,
 };
 use x11rb::protocol::xproto::{SelectionNotifyEvent, SELECTION_NOTIFY_EVENT};
 use x11rb::protocol::Event as XEvent;
@@ -21,6 +23,16 @@ use x11rb::rust_connection::{DefaultStream, RustConnection};
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb_protocol::parse_display::parse_display;
 use x11rb_protocol::xauth::get_auth;
+
+use crate::frame::{Look, Pixels, Takes};
+
+/// more atoms than any window manager lists in _NET_SUPPORTED
+const MAX_SUPPORTED: u32 = 4096;
+
+/// X places are 16 bits wide
+fn offset(v: i32) -> i16 {
+    v.clamp(i16::MIN.into(), i16::MAX.into()) as i16
+}
 
 /// what an input method's X events say
 pub enum ImEvent {
@@ -97,6 +109,8 @@ pub enum Event {
     ImServersChanged,
     /// the X resources (RESOURCE_MANAGER on the root window) changed
     ResourcesChanged,
+    /// the window manager says something else about itself
+    WmChanged,
     /// the X server is done with a presented pixmap (PresentIdleNotify)
     PresentIdle(u32),
 }
@@ -205,6 +219,12 @@ pub struct XSide {
     conn: RustConnection,
     /// the X server has closed the connection, or is gone
     lost: Cell<bool>,
+    /// XFixes: the shape of windows for input
+    regions: bool,
+    /// new windows, until they are mapped
+    unmapped: RefCell<HashSet<u32>>,
+    /// takes_shadows(), once asked
+    shadows: Cell<Option<bool>>,
     /// DRI3 1.2 and Present 1.2: dma-buf buffers become pixmaps, shown
     /// with PresentPixmap
     gpu: bool,
@@ -379,9 +399,15 @@ impl XSide {
             // the chunks of INCR transfers arrive as property changes
             &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
         )?;
+        // (each connection has to ask for the version it uses)
+        let xfixes = conn
+            .xfixes_query_version(5, 0)
+            .map_err(Into::into)
+            .and_then(|cookie| cookie.reply());
+        let regions = xfixes.is_ok();
         // hear about every change of the CLIPBOARD and PRIMARY owners
         if watch_clipboard {
-            conn.xfixes_query_version(5, 0)?.reply()?;
+            xfixes?;
             for selection in [clipboard, AtomEnum::PRIMARY.into()] {
                 conn.xfixes_select_selection_input(
                     sel_win,
@@ -414,6 +440,9 @@ impl XSide {
         }
         Ok(XSide {
             lost: Cell::new(false),
+            regions,
+            unmapped: RefCell::new(HashSet::new()),
+            shadows: Cell::new(None),
             touch,
             absolute: RefCell::default(),
             gpu,
@@ -540,7 +569,8 @@ impl XSide {
 
     /// show pixmap in window (PresentPixmap); PresentIdle with serial
     /// says when the pixmap may be drawn into again
-    pub fn present(&self, window: u32, pixmap: u32, serial: u32) {
+    /// (x, y): the pixel of it at the window's 0,0
+    pub fn present(&self, window: u32, pixmap: u32, (x, y): (i32, i32), serial: u32) {
         use x11rb::protocol::present::ConnectionExt as _;
         let _ = self.conn.present_pixmap(
             window,
@@ -548,8 +578,8 @@ impl XSide {
             serial,
             x11rb::NONE,
             x11rb::NONE,
-            0,
-            0,
+            offset(-x),
+            offset(-y),
             x11rb::NONE,
             x11rb::NONE,
             x11rb::NONE,
@@ -573,14 +603,22 @@ impl XSide {
     }
 
     /// copy a pixmap into window (an Expose repaint)
-    pub fn copy_pixmap(&self, pixmap: u32, window: u32, w: u32, h: u32) {
+    pub fn copy_pixmap(&self, pixmap: u32, (x, y): (i32, i32), window: u32, w: u32, h: u32) {
         let gc = match self.argb {
             Some((_, _, gc32)) if self.deep.borrow().contains(&window) => gc32,
             _ => self.gc,
         };
-        let _ = self
-            .conn
-            .copy_area(pixmap, window, gc, 0, 0, 0, 0, w as u16, h as u16);
+        let _ = self.conn.copy_area(
+            pixmap,
+            window,
+            gc,
+            offset(x),
+            offset(y),
+            0,
+            0,
+            w as u16,
+            h as u16,
+        );
     }
 
     pub fn sel_win(&self) -> u32 {
@@ -1311,6 +1349,8 @@ impl XSide {
         let aux = CreateWindowAux::new()
             .background_pixel(0)
             .border_pixel(0)
+            // what is there stays until the client has drawn the new size
+            .bit_gravity(Gravity::NORTH_WEST)
             .event_mask(Self::event_mask());
         match self.argb {
             Some((visual, cmap, _)) if alpha => {
@@ -1321,7 +1361,7 @@ impl XSide {
         }
     }
 
-    /// a top-level window; pid is the Wayland client's process
+    /// a top-level window, shown by map_new; pid is the Wayland client's process
     /// (_NET_WM_PID), if known
     pub fn create_window(
         &self,
@@ -1401,7 +1441,7 @@ impl XSide {
             &[XDND_VERSION],
         );
         self.set_title(win, title);
-        let _ = self.conn.map_window(win);
+        self.unmapped.borrow_mut().insert(win);
         win
     }
 
@@ -1749,6 +1789,136 @@ impl XSide {
         );
     }
 
+    /// show a new window, now that the window manager can read all about it
+    pub fn map_new(&self, win: u32) {
+        if self.unmapped.borrow_mut().remove(&win) {
+            let _ = self.conn.map_window(win);
+        }
+    }
+
+    /// Does the window manager know that a part of a window may be its
+    /// shadow (_GTK_FRAME_EXTENTS in _NET_SUPPORTED)? For WX11's own
+    /// connection, which hears when another one starts (WmChanged).
+    pub fn takes_shadows(&self) -> bool {
+        if let Some(known) = self.shadows.get() {
+            return known;
+        }
+        let wanted = self.atom("_GTK_FRAME_EXTENTS");
+        let reply = self
+            .conn
+            .get_property(
+                false,
+                self.root,
+                self.atom("_NET_SUPPORTED"),
+                AtomEnum::ATOM,
+                0,
+                MAX_SUPPORTED,
+            )
+            .ok()
+            .and_then(|cookie| cookie.reply().ok());
+        let known = reply.is_some_and(|r| {
+            r.value32()
+                .is_some_and(|mut atoms| atoms.any(|a| a == wanted))
+        });
+        self.shadows.set(Some(known));
+        known
+    }
+
+    /// the window manager changed
+    pub fn forget_wm(&self) {
+        self.shadows.set(None);
+    }
+
+    /// title bar, shadow and limits of the size
+    pub fn set_look(&self, win: u32, look: &Look) {
+        let cardinals = |name: &str, type_: u32, values: &[u32]| {
+            let _ =
+                self.conn
+                    .change_property32(PropMode::REPLACE, win, self.atom(name), type_, values);
+        };
+        // flags (2: decorations), functions, decorations, input mode, status
+        let motif = self.atom("_MOTIF_WM_HINTS");
+        cardinals(
+            "_MOTIF_WM_HINTS",
+            motif,
+            &[2, 0, u32::from(!look.own_frame), 0, 0],
+        );
+        let extents = self.atom("_GTK_FRAME_EXTENTS");
+        if look.margins == [0; 4] {
+            let _ = self.conn.delete_property(win, extents);
+        } else {
+            let type_ = AtomEnum::CARDINAL.into();
+            cardinals("_GTK_FRAME_EXTENTS", type_, &look.margins);
+        }
+        let pair = |size: Option<(u32, u32)>| size.map(|(w, h)| (w as i32, h as i32));
+        let hints = WmSizeHints {
+            min_size: pair(look.min),
+            max_size: pair(look.max),
+            ..WmSizeHints::default()
+        };
+        let _ = hints.set_normal_hints(&self.conn, win);
+    }
+
+    /// where a window takes input (None: everywhere)
+    pub fn set_input(&self, win: u32, takes: Option<&[Takes]>) {
+        if !self.regions {
+            return;
+        }
+        let Some(takes) = takes else {
+            let _ = self
+                .conn
+                .xfixes_set_window_shape_region(win, SK::INPUT, 0, 0, x11rb::NONE);
+            return;
+        };
+        let rectangle = |(x, y, w, h): Pixels| Rectangle {
+            x: offset(x),
+            y: offset(y),
+            width: w.min(u16::MAX.into()) as u16,
+            height: h.min(u16::MAX.into()) as u16,
+        };
+        let new = |areas: &[Rectangle]| -> Option<u32> {
+            let region = self.conn.generate_id().ok()?;
+            self.conn.xfixes_create_region(region, areas).ok()?;
+            Some(region)
+        };
+        let free = |region: u32| {
+            let _ = self.conn.xfixes_destroy_region(region);
+        };
+        let Some(all) = new(&[]) else {
+            return;
+        };
+        for (area, parts) in takes {
+            let whole = rectangle(*area);
+            let Some(one) = new(match parts {
+                Some(_) => &[],
+                None => std::slice::from_ref(&whole),
+            }) else {
+                break;
+            };
+            for (add, part) in parts.iter().flatten() {
+                let Some(part) = new(&[rectangle(*part)]) else {
+                    break;
+                };
+                let _ = match add {
+                    true => self.conn.xfixes_union_region(one, part, one),
+                    false => self.conn.xfixes_subtract_region(one, part, one),
+                };
+                free(part);
+            }
+            // (no surface takes input beside itself)
+            if let Some(whole) = new(&[whole]) {
+                let _ = self.conn.xfixes_intersect_region(one, whole, one);
+                free(whole);
+            }
+            let _ = self.conn.xfixes_union_region(all, one, all);
+            free(one);
+        }
+        let _ = self
+            .conn
+            .xfixes_set_window_shape_region(win, SK::INPUT, 0, 0, all);
+        free(all);
+    }
+
     pub fn resize(&self, win: u32, w: u32, h: u32) {
         let _ = self
             .conn
@@ -1757,6 +1927,7 @@ impl XSide {
 
     pub fn destroy_window(&self, win: u32) {
         self.deep.borrow_mut().remove(&win);
+        self.unmapped.borrow_mut().remove(&win);
         let _ = self.conn.destroy_window(win);
     }
 
@@ -1889,6 +2060,11 @@ impl XSide {
                     if p.window == self.root && p.atom == u32::from(AtomEnum::RESOURCE_MANAGER) =>
                 {
                     out.push(Event::ResourcesChanged)
+                }
+                XEvent::PropertyNotify(p)
+                    if p.window == self.root && p.atom == self.atom("_NET_SUPPORTED") =>
+                {
+                    out.push(Event::WmChanged)
                 }
                 XEvent::PropertyNotify(p)
                     if p.window == self.root && p.atom == self.xim.servers =>

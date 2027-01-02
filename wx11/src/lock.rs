@@ -19,6 +19,7 @@ use smithay::wayland::pointer_constraints::{
 };
 use smithay::{delegate_pointer_constraints, delegate_relative_pointer};
 
+use crate::frame::{in_window, on_surface};
 use crate::scale::to_x;
 use crate::x::XSide;
 use crate::{surface_under, State};
@@ -85,10 +86,9 @@ impl State {
         let window = self.window_of_surface(&root)?;
         // the pointer stands still in a lock, whatever else it last heard
         let at = match &self.lock {
-            Some(l) if l.locked && l.surface == surface => (
-                f64::from(l.at.0) / self.scale,
-                f64::from(l.at.1) / self.scale,
-            ),
+            Some(l) if l.locked && l.surface == surface => {
+                on_surface(&root, (l.at.0.into(), l.at.1.into()), self.scale)
+            }
             _ => self.pointer.current_location().into(),
         };
         let (under, origin) = surface_under(&root, at.0, at.1);
@@ -155,12 +155,13 @@ impl State {
                 c.activate();
             }
         });
+        let at = in_window(&wanted.surface, wanted.at, self.scale);
         self.lock = Some(Lock {
             surface: wanted.surface,
             window: wanted.window,
             conn,
             locked: wanted.locked,
-            at: (to_x(wanted.at.0, self.scale), to_x(wanted.at.1, self.scale)),
+            at,
             origin: wanted.origin,
             hint: None,
         });
@@ -173,8 +174,15 @@ impl State {
         if lock.locked {
             lock.conn.unlock_pointer();
             if let Some(hint) = lock.hint {
-                let x = to_x(hint.x + f64::from(lock.origin.0), self.scale);
-                let y = to_x(hint.y + f64::from(lock.origin.1), self.scale);
+                let hint = (
+                    hint.x + f64::from(lock.origin.0),
+                    hint.y + f64::from(lock.origin.1),
+                );
+                // (a surface that is gone has no place any more)
+                let (x, y) = match lock.surface.is_alive() {
+                    true => in_window(&lock.surface, hint, self.scale),
+                    false => (to_x(hint.0, self.scale), to_x(hint.1, self.scale)),
+                };
                 let inside = self.window_size(lock.window).is_some_and(|(w, h)| {
                     x >= 0 && y >= 0 && i64::from(x) < w.into() && i64::from(y) < h.into()
                 });

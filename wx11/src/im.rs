@@ -261,6 +261,10 @@ impl State {
                 window,
             });
         let rectangle = input.map(|i| i.rectangle);
+        let on = input
+            .and_then(|i| i.entered.as_ref())
+            .map(crate::frame::origin);
+        let (ox, oy) = on.unwrap_or_default();
         if active != self.im.active {
             // what was typed before is the old one's
             self.send_text();
@@ -281,7 +285,10 @@ impl State {
                 method.set_focus(Some(a.window));
                 // candidates go below the line
                 let at = |v: i32| to_x(v.into(), scale).clamp(-0x8000, 0x7fff) as i16;
-                method.set_spot((at(x), at(y.saturating_add(h))));
+                method.set_spot((
+                    at(x.saturating_sub(ox)),
+                    at(y.saturating_add(h).saturating_sub(oy)),
+                ));
             }
         }
         self.send_text();

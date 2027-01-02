@@ -18,6 +18,7 @@
 // bridges the clipboard.
 
 mod ctext;
+mod frame;
 mod guard;
 mod idle;
 mod im;
@@ -90,6 +91,9 @@ use smithay::wayland::selection::primary_selection::{
     set_primary_selection, PrimarySelectionHandler, PrimarySelectionState,
 };
 use smithay::wayland::selection::{SelectionHandler, SelectionSource, SelectionTarget};
+use smithay::reexports::wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration_manager::Mode as KdeDecorationMode;
+use smithay::wayland::shell::kde::decoration::KdeDecorationState;
+use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shell::xdg::{
     PopupSurface, PositionerState, ToplevelSurface, XdgPopupSurfaceData, XdgShellHandler,
     XdgShellState, XdgToplevelSurfaceData,
@@ -102,6 +106,7 @@ use std::collections::VecDeque;
 use std::os::fd::OwnedFd;
 use x::Sel;
 
+use frame::{Look, Part, Place, Takes};
 use scale::View;
 use smithay::delegate_security_context;
 use smithay::reexports::wayland_protocols::wp::text_input::zv3::server::zwp_text_input_manager_v3::ZwpTextInputManagerV3;
@@ -226,7 +231,26 @@ struct Toplevel {
     pixels: Vec<u8>,
     /// or the pixmap of the dma-buf it showed last (pixels then empty)
     pixmap: Option<u32>,
+    /// and the pixel of it at the window's 0,0
+    pixmap_at: (i32, i32),
+    /// the window in what is shown of the surfaces (frame.rs)
+    place: Option<Place>,
+    /// what the window manager was told last
+    look: Look,
+    /// where the window takes input, as X was told (None: everywhere)
+    takes: Option<Vec<Takes>>,
+    /// when the window manager last gave the window another size
+    resized: Option<Instant>,
+    /// the client's picture has not the window's size: see settle()
+    unsettled: bool,
+    /// the client chose another size by itself since it was last asked
+    chose: bool,
 }
+
+/// After the window manager changed a window's size, the client's own idea of
+/// it counts only once nothing changed for so long: while the user drags an
+/// edge, each picture is of a size from a moment ago.
+const SETTLE: Duration = Duration::from_millis(200);
 
 /// A popup (menu, tooltip) shown as an override-redirect X window, placed
 /// relative to its parent's window. A grabbing popup holds an X pointer
@@ -238,6 +262,9 @@ struct Popup {
     size: (u32, u32),
     pixels: Vec<u8>,
     grabbed: bool,
+    /// the popup itself in what is shown (the rest is its shadow)
+    place: Option<Place>,
+    takes: Option<Vec<Takes>>,
 }
 
 /// An X client's drag over one of our windows (XDND), shown to Wayland
@@ -279,6 +306,8 @@ pub struct State {
     compositor: CompositorState,
     shm: ShmState,
     xdg: XdgShellState,
+    _xdg_decoration: XdgDecorationState,
+    kde_decoration: KdeDecorationState,
     seat_state: SeatState<State>,
     /// the X screen, as the one wl_output: clients such as foot need one
     output: Output,
@@ -440,13 +469,23 @@ impl CompositorHandler for State {
 
         let mut read = self.buffer_reader(&root);
         let fit = Some(x_size).filter(|s| *s != (0, 0));
-        let (picture, callbacks) = composite(&root, &mut read, true, self.scale, fit);
-        match picture {
+        // (the shadow only where the window manager knows what it is)
+        let part = match self.x.takes_shadows() {
+            true => Part::Shadow,
+            false => Part::Window,
+        };
+        let frame = composite(&root, &mut read, true, self.scale, part, fit);
+        if let Some(place) = frame.place {
+            frame::set_origin(&root, &place);
+            self.toplevels.get_mut(&id).unwrap().place = Some(place);
+        }
+        match frame.picture {
             Picture::Pixels((w, h, pixels, alpha)) => self.show_image(&id, w, h, pixels, alpha),
             Picture::Dmabuf(buffer, size, new) => self.show_dmabuf(&id, &root, buffer, size, new),
             Picture::None => self.hide(&id),
         }
-        self.frame_done(callbacks);
+        self.update_input(&root);
+        self.frame_done(frame.callbacks);
     }
 }
 
@@ -522,11 +561,19 @@ fn dmabuf_formats(x: &XSide) -> Vec<Format> {
 struct SurfacePixels(RefCell<Option<Image>>, Cell<Option<(i32, i32)>>);
 type Image = (u32, u32, Vec<u8>, bool);
 
+/// what composite() made of a surface tree
+struct Frame {
+    picture: Picture,
+    callbacks: Vec<WlCallback>,
+    /// what the picture shows of the tree (None: nothing)
+    place: Option<Place>,
+}
+
 /// The picture of a surface tree: each surface's newly committed buffer
 /// (subsurfaces' too: a synchronized one's state is applied with its
 /// parent's) is kept, and they are drawn from the farthest to the
-/// nearest at their places, over the root's size. None if the root has
-/// no buffer. Also the frame callbacks of the whole tree.
+/// nearest at their places; part says how much of them is shown. None if
+/// the root has no buffer. Also the frame callbacks of the whole tree.
 ///
 /// read gives a buffer's pixels (and, if true, releases it). With
 /// keep_dmabuf, a root alone with a dma-buf gives that buffer instead,
@@ -536,8 +583,9 @@ fn composite(
     read: &mut dyn FnMut(&WlBuffer, bool) -> Option<Image>,
     keep_dmabuf: bool,
     scale: f64,
+    part: Part,
     fit: Option<(u32, u32)>,
-) -> (Picture, Vec<WlCallback>) {
+) -> Frame {
     let mut layers: Vec<((i32, i32), WlSurface)> = Vec::new();
     let mut callbacks = Vec::new();
     let mut new = false;
@@ -594,8 +642,20 @@ fn composite(
         let view = with_states(root, |states| View::new(states, pixels));
         if let Some(view) = view.filter(|v| v.is_exact(pixels, scale)) {
             if layers.len() == 1 && keep_dmabuf {
-                let size = window_size(&view, scale, fit);
-                return (Picture::Dmabuf(b, size, new), callbacks);
+                let whole = Rectangle::from_size(view.size.into());
+                let geometry = frame::geometry_of(root);
+                let place = Place::new(view.size.into(), whole, geometry, part);
+                // (the input needs the size too)
+                with_states(root, |states| {
+                    let cache = states.data_map.get_or_insert(SurfacePixels::default);
+                    cache.1.set(Some(view.size));
+                });
+                let size = window_size(&place, scale, fit);
+                return Frame {
+                    picture: Picture::Dmabuf(b, size, new),
+                    callbacks,
+                    place: Some(place),
+                };
             }
         }
         // (one shown before is released by show_dmabuf)
@@ -612,41 +672,68 @@ fn composite(
             Some((view?, buffer?))
         })
     };
-    let Some((view, (bw, bh, alpha))) = view_of(root) else {
-        return (Picture::None, callbacks);
+    let views: Vec<_> = layers.iter().map(|(_, surface)| view_of(surface)).collect();
+    let nothing = |callbacks| Frame {
+        picture: Picture::None,
+        callbacks,
+        place: None,
     };
-    let (w, h) = window_size(&view, scale, fit);
+    let of_root = layers.iter().position(|(_, surface)| surface == root);
+    let Some((view, (bw, bh, alpha))) = of_root.and_then(|i| views[i]) else {
+        return nothing(callbacks);
+    };
+    let whole = Rectangle::from_size(view.size.into());
+    let tree = layers
+        .iter()
+        .zip(&views)
+        .filter_map(|((at, _), view)| Some((*at, view.as_ref()?.0.size)))
+        .map(|(at, size)| Rectangle::new(at.into(), size.into()))
+        .fold(whole, frame::both);
+    let place = Place::new(view.size.into(), tree, frame::geometry_of(root), part);
+    let (w, h) = window_size(&place, scale, fit);
     // a viewport can make a huge surface of a few pixels: X windows have
     // their limits, and so has the memory for them
     let area = u64::from(w) * u64::from(h);
     if w > 32767 || h > 32767 || area > MAX_AREA.max(u64::from(bw) * u64::from(bh)) {
-        return (Picture::None, callbacks);
+        return nothing(callbacks);
     }
-    if layers.len() == 1 && view.is_exact((bw, bh), scale) && (w, h) == (bw, bh) {
+    let whole = place.shown == whole;
+    if layers.len() == 1 && whole && view.is_exact((bw, bh), scale) && (w, h) == (bw, bh) {
         let image = with_states(root, |states| {
             let cache = states.data_map.get::<SurfacePixels>()?;
             let image = cache.0.borrow().clone();
             image
         });
-        return (image.map_or(Picture::None, Picture::Pixels), callbacks);
+        return Frame {
+            picture: image.map_or(Picture::None, Picture::Pixels),
+            callbacks,
+            place: Some(place),
+        };
     }
     let mut out = vec![0u8; (w * h * 4) as usize];
-    for (at, surface) in layers {
-        let Some((view, _)) = view_of(&surface) else {
+    let origin = place.shown.loc;
+    for ((at, surface), view) in layers.iter().zip(&views) {
+        let Some((view, _)) = view else {
             continue;
         };
         let at = (
-            scale::to_x(at.0.into(), scale),
-            scale::to_x(at.1.into(), scale),
+            scale::to_x(f64::from(at.0) - f64::from(origin.x), scale),
+            scale::to_x(f64::from(at.1) - f64::from(origin.y), scale),
         );
-        with_states(&surface, |states| {
+        with_states(surface, |states| {
             let cache = states.data_map.get::<SurfacePixels>();
             if let Some(image) = cache.and_then(|c| c.0.borrow().clone()) {
-                scale::draw(&mut out, (w, h), &image, &view, at, scale);
+                scale::draw(&mut out, (w, h), &image, view, at, scale);
             }
         });
     }
-    (Picture::Pixels((w, h, out, alpha)), callbacks)
+    // (beside the root surface there may be nothing)
+    let alpha = alpha || !Rectangle::from_size(view.size.into()).contains_rect(place.shown);
+    Frame {
+        picture: Picture::Pixels((w, h, out, alpha)),
+        callbacks,
+        place: Some(place),
+    }
 }
 
 /// from now on root shows these pixels, not its dma-buf
@@ -661,16 +748,51 @@ fn keep_pixels(root: &WlSurface, image: Option<Image>) {
     });
 }
 
+/// has the client yet to draw what it was last asked for?
+fn in_transit(surface: &ToplevelSurface) -> bool {
+    with_states(surface.wl_surface(), |states| {
+        states
+            .data_map
+            .get::<XdgToplevelSurfaceData>()
+            .is_some_and(|d| {
+                let d = d.lock().unwrap();
+                let drawn = d.current.size;
+                d.pending_configures().iter().any(|c| c.state.size != drawn)
+            })
+    })
+}
+
+/// the client chose its size: what it is asked for next is not to undo it
+fn keep_size(top: &Toplevel, scale: f64) {
+    let size = top.asked_size(top.size, scale);
+    top.surface.with_pending_state(|s| {
+        if s.size.is_some() {
+            s.size = Some(size.into());
+        }
+    });
+}
+
+impl Toplevel {
+    /// the size to ask the client for, to fill an X window of this size
+    /// with it and its shadow
+    fn asked_size(&self, size: (u32, u32), scale: f64) -> (i32, i32) {
+        let (w, h) = scale::to_logical_size(size, scale);
+        let (ew, eh) = self.place.map_or((0, 0), |p| p.extra());
+        ((w - ew).max(1), (h - eh).max(1))
+    }
+}
+
 /// more pixels than this only for buffers that have them
 const MAX_AREA: u64 = 1 << 26;
 
-/// the window for a root surface: the one it has (fit), if the client was
+/// the window for what is shown: the one it has (fit), if the client was
 /// asked to fill that and did, or else its own size in pixels
-fn window_size(view: &View, scale: f64, fit: Option<(u32, u32)>) -> (u32, u32) {
-    if let Some(fit) = fit.filter(|f| scale::to_logical_size(*f, scale) == view.size) {
+fn window_size(place: &Place, scale: f64, fit: Option<(u32, u32)>) -> (u32, u32) {
+    let size = (place.shown.size.w, place.shown.size.h);
+    if let Some(fit) = fit.filter(|f| scale::to_logical_size(*f, scale) == size) {
         return fit;
     }
-    let (w, h) = view.pixels(scale);
+    let (w, h) = scale::in_pixels(size, scale);
     (w.min(u32::MAX.into()) as u32, h.min(u32::MAX.into()) as u32)
 }
 
@@ -848,16 +970,16 @@ impl State {
             return;
         }
         let mut read = self.buffer_reader(surface);
-        let (image, callbacks) = composite(surface, &mut read, false, self.scale, None);
-        let image = match image {
-            Picture::Pixels(i) => Some(i),
-            _ => None,
-        };
-        match image {
-            Some((w, h, pixels, alpha)) => self.show_popup(&id, w, h, &pixels, alpha),
-            None => self.hide_popup(&id),
+        let frame = composite(surface, &mut read, false, self.scale, Part::Surface, None);
+        if frame.place.is_some() {
+            self.popups.get_mut(&id).unwrap().place = frame.place;
         }
-        self.frame_done(callbacks);
+        match frame.picture {
+            Picture::Pixels((w, h, pixels, alpha)) => self.show_popup(&id, w, h, &pixels, alpha),
+            _ => self.hide_popup(&id),
+        }
+        self.update_input(surface);
+        self.frame_done(frame.callbacks);
     }
 
     /// the X window showing surface (a toplevel or a popup)
@@ -875,9 +997,12 @@ impl State {
             .surface
             .get_parent_surface()
             .and_then(|s| self.window_of_surface(&s));
-        let Some(parent) = parent else {
+        let (Some(parent), Some(around)) = (parent, popup.surface.get_parent_surface()) else {
             return; // the parent is not shown (yet)
         };
+        // both places count from the window itself, not from its shadow
+        let parent_at = self.inset(&around);
+        let own_at = self.inset(popup.surface.wl_surface());
         let geometry = popup.surface.with_pending_state(|s| s.geometry);
         let wl_surface = popup.surface.wl_surface().clone();
         let touch = self.client_uses_touch(&wl_surface);
@@ -888,8 +1013,11 @@ impl State {
         // the client chooses the offset; X positions are 16-bit
         let on_x = |v: i32| v.clamp(i16::MIN.into(), i16::MAX.into());
         let at = |v: i32| scale::to_x(v.into(), self.scale);
-        let x = on_x(px.saturating_add(at(geometry.loc.x)));
-        let y = on_x(py.saturating_add(at(geometry.loc.y)));
+        let place = |from: i32, parent: i32, v: i32, own: i32| {
+            on_x(from.saturating_add(at(v.saturating_add(parent).saturating_sub(own))))
+        };
+        let x = place(px, parent_at.0, geometry.loc.x, own_at.0);
+        let y = place(py, parent_at.1, geometry.loc.y, own_at.1);
         let popup = self.popups.get_mut(id).unwrap();
         let window = match popup.window {
             Some(win) => {
@@ -912,6 +1040,81 @@ impl State {
         popup.size = (w, h);
         popup.pixels = pixels.to_vec();
         conn.put_image(window, w, h, pixels);
+    }
+
+    /// where the window or popup itself begins in the X window that shows
+    /// it and its shadow (in the client's units)
+    fn inset(&self, surface: &WlSurface) -> (i32, i32) {
+        let id = surface.id();
+        let place = self.toplevels.get(&id).and_then(|t| t.place);
+        place
+            .or_else(|| self.popups.get(&id).and_then(|p| p.place))
+            .map_or((0, 0), |p| {
+                let at = p.window.loc - p.shown.loc;
+                (at.x, at.y)
+            })
+    }
+
+    /// tell the window manager what changed about a toplevel: who draws its
+    /// title bar, its shadow and the limits of its size
+    fn update_look(&mut self, root: &WlSurface) {
+        let scale = self.scale;
+        let Some(top) = self.toplevels.get_mut(&root.id()) else {
+            return;
+        };
+        let (Some(win), Some(conn), Some(place)) = (top.window, &top.x, &top.place) else {
+            return;
+        };
+        let look = Look::new(root, place, top.size, scale);
+        if look != top.look {
+            conn.set_look(win, &look);
+            top.look = look;
+        }
+        // (once it has all its properties)
+        conn.map_new(win);
+    }
+
+    /// tell X where a window takes input: clicks on a shadow are for what
+    /// is under it
+    fn update_input(&mut self, root: &WlSurface) {
+        let (scale, id) = (self.scale, root.id());
+        let (window, conn, place, told) = if let Some(t) = self.toplevels.get_mut(&id) {
+            (t.window, &t.x, &t.place, &mut t.takes)
+        } else if let Some(p) = self.popups.get_mut(&id) {
+            (p.window, &p.x, &p.place, &mut p.takes)
+        } else {
+            return;
+        };
+        let (Some(win), Some(conn), Some(place)) = (window, conn, place) else {
+            *told = None; // the next window is a new one
+            return;
+        };
+        let takes = frame::input_of(root, place, scale);
+        if takes != *told {
+            conn.set_input(win, takes.as_deref());
+            *told = takes;
+        }
+    }
+
+    /// The client's pictures keep another size than the window has, though
+    /// it knows of that one: it has limits, or sizes in steps, as a
+    /// terminal has. The window gets the client's size then.
+    fn settle(&mut self) {
+        let scale = self.scale;
+        for top in self.toplevels.values_mut().filter(|t| t.unsettled) {
+            if top.resized.is_some_and(|t| t.elapsed() < SETTLE) || in_transit(&top.surface) {
+                continue;
+            }
+            top.unsettled = false;
+            if top.size == top.x_size || top.size == (0, 0) {
+                continue;
+            }
+            if let (Some(win), Some(conn)) = (top.window, &top.x) {
+                top.x_size = top.size;
+                conn.resize(win, top.size.0, top.size.1);
+                keep_size(top, scale);
+            }
+        }
     }
 
     fn hide_popup(&mut self, id: &Id) {
@@ -951,6 +1154,12 @@ impl State {
             return positioner.get_geometry();
         };
         let (px, py) = conn.root_position(window);
+        // (the place counts from the window in its shadow)
+        let inset = surface
+            .get_parent_surface()
+            .map_or((0, 0), |s| self.inset(&s));
+        let px = px.saturating_add(scale::to_x(inset.0.into(), self.scale));
+        let py = py.saturating_add(scale::to_x(inset.1.into(), self.scale));
         let (sw, sh) = conn.screen_size();
         // the screen, in the parent's coordinates
         let units = |v: i32| (f64::from(v) / self.scale).floor() as i32;
@@ -986,12 +1195,12 @@ impl State {
         if grabbed.is_empty() {
             return false;
         }
+        let scale = self.scale;
         let inside = self.popups.values().any(|p| {
-            p.window == Some(window)
-                && x >= 0.0
-                && y >= 0.0
-                && x < p.size.0 as f64
-                && y < p.size.1 as f64
+            // (its shadow is not part of it)
+            let on = p.place.map_or((0, 0).into(), |p| p.shown.loc);
+            let at = (x / scale + f64::from(on.x), y / scale + f64::from(on.y));
+            p.window == Some(window) && p.place.is_some_and(|p| p.window.to_f64().contains(at))
         });
         if inside {
             return false;
@@ -1023,6 +1232,8 @@ impl State {
             // (the pixmap covers it)
             let (id, size) = (t.surface.wl_surface().id(), t.x_size);
             self.toplevels.get_mut(&id).unwrap().size = size;
+            let surface = self.toplevels[&id].surface.wl_surface().clone();
+            self.update_look(&surface);
             return self.repaint(window);
         }
         let surface = t.surface.wl_surface().clone();
@@ -1048,6 +1259,7 @@ impl State {
         h: u32,
         alpha: bool,
     ) -> Option<(Rc<XSide>, u32)> {
+        let scale = self.scale;
         let wl_surface = self.toplevels[id].surface.wl_surface().clone();
         let touch = self.client_uses_touch(&wl_surface);
         let conn = self.conn_for(&wl_surface)?;
@@ -1072,9 +1284,18 @@ impl State {
             Some(win) => {
                 // (a frame of the old size does not undo what the window
                 // manager asked for meanwhile)
-                if top.size != (w, h) && top.x_size != (w, h) {
-                    top.x_size = (w, h);
-                    conn.resize(win, w, h);
+                if top.x_size == (w, h) {
+                    top.unsettled = false;
+                } else if top.size != (w, h) {
+                    let changing = top.resized.is_some_and(|t| t.elapsed() < SETTLE);
+                    if changing || in_transit(&top.surface) {
+                        top.unsettled = true;
+                    } else {
+                        top.x_size = (w, h);
+                        top.chose = true;
+                        conn.resize(win, w, h);
+                        keep_size(top, scale);
+                    }
                 }
                 win
             }
@@ -1092,6 +1313,11 @@ impl State {
         let new = top.size == (0, 0);
         top.size = (w, h);
         if new {
+            let surface = top.surface.clone();
+            self.set_x_parent(&surface);
+        }
+        self.update_look(&wl_surface);
+        if new {
             self.set_up_window(id);
         }
         Some((conn, window))
@@ -1104,7 +1330,6 @@ impl State {
         else {
             return;
         };
-        self.set_x_parent(&surface);
         surface.with_pending_state(|s| {
             if s.states.contains(xdg_toplevel::State::Maximized) {
                 conn.set_state(win, true, true);
@@ -1225,6 +1450,11 @@ impl State {
             return;
         };
         let before = self.toplevels[id].size;
+        // the buffer's pixel at the window's 0,0
+        let at = self.toplevels[id].place.map_or((0, 0), |p| {
+            let px = |v: i32| scale::to_x(v.into(), self.scale);
+            (px(p.shown.loc.x), px(p.shown.loc.y))
+        });
         let Some((conn, window)) = self.toplevel_window(id, w, h, depth == 32) else {
             if new {
                 buffer.release();
@@ -1232,7 +1462,9 @@ impl State {
             return;
         };
         if !new && (self.toplevels[id].pixmap.is_some() || !buffer.is_alive()) {
-            if before != size {
+            let top = self.toplevels.get_mut(id).unwrap();
+            if before != size || (top.pixmap.is_some() && top.pixmap_at != at) {
+                top.pixmap_at = at;
                 self.repaint(window);
             }
             return;
@@ -1257,7 +1489,7 @@ impl State {
             if let Some((bw, bh, all, alpha)) = read(&buffer, new) {
                 // (the window can be a little smaller)
                 let mut pixels = vec![0; (w * h * 4) as usize];
-                blend(&mut pixels, w, h, &all, bw, bh, 0, 0, alpha);
+                blend(&mut pixels, w, h, &all, bw, bh, -at.0, -at.1, alpha);
                 conn.put_image(window, w, h, &pixels);
                 let top = self.toplevels.get_mut(id).unwrap();
                 top.pixels = pixels;
@@ -1267,12 +1499,13 @@ impl State {
             return;
         };
         self.present_serial = self.present_serial.wrapping_add(1);
-        conn.present(window, pixmap, self.present_serial);
+        conn.present(window, pixmap, at, self.present_serial);
         // a buffer presented again before its idle event stays held once
         self.presented.insert((key.1, pixmap), buffer);
         let top = self.toplevels.get_mut(id).unwrap();
         top.pixels = Vec::new();
         top.pixmap = Some(pixmap);
+        top.pixmap_at = at;
     }
 
     /// the X server is done with a presented pixmap: its buffer goes back
@@ -1305,9 +1538,9 @@ impl State {
         }
         let pixmap = self
             .toplevel_for_window(window)
-            .and_then(|t| t.pixmap.map(|p| (p, t.size, t.x.clone())));
-        if let Some((pixmap, (w, h), Some(conn))) = pixmap {
-            conn.copy_pixmap(pixmap, window, w, h);
+            .and_then(|t| t.pixmap.map(|p| (p, t.pixmap_at, t.size, t.x.clone())));
+        if let Some((pixmap, at, (w, h), Some(conn))) = pixmap {
+            conn.copy_pixmap(pixmap, at, window, w, h);
         }
     }
 
@@ -1441,6 +1674,10 @@ impl State {
                 // the next window is a new one
                 top.size = (0, 0);
                 top.x_size = (0, 0);
+                top.look = Look::default();
+                top.takes = None;
+                top.resized = None;
+                top.unsettled = false;
                 if self.cursor_window == Some(win) {
                     self.cursor_window = None;
                 }
@@ -1502,9 +1739,14 @@ impl State {
             .surface_for_window(window)
             .filter(|_| inside)
             .map(|root| {
-                let (s, (ox, oy)) = surface_under(&root, x / self.scale, y / self.scale);
+                let (x, y) = frame::on_surface(&root, (x, y), self.scale);
+                let (s, (ox, oy)) = surface_under(&root, x, y);
                 (s, (ox as f64, oy as f64).into())
             });
+        let root = self.surface_for_window(window);
+        let on = root.map_or((x / self.scale, y / self.scale), |root| {
+            frame::on_surface(&root, (x, y), self.scale)
+        });
         let (x, y) = (x / self.scale, y / self.scale);
         let entered = focus.is_some() && self.cursor_window != Some(window);
         if focus.is_some() {
@@ -1518,7 +1760,7 @@ impl State {
             self,
             focus,
             &MotionEvent {
-                location: (x, y).into(),
+                location: on.into(),
                 serial: SERIAL_COUNTER.next_serial(),
                 time,
             },
@@ -1553,8 +1795,8 @@ impl State {
                         .map_or((0, 0), |h| (h.x, h.y))
                 });
                 let mut read = self.buffer_reader(&surface);
-                let (picture, callbacks) = composite(&surface, &mut read, false, self.scale, None);
-                if let Picture::Pixels((w, h, mut pixels, alpha)) = picture {
+                let frame = composite(&surface, &mut read, false, self.scale, Part::Surface, None);
+                if let Picture::Pixels((w, h, mut pixels, alpha)) = frame.picture {
                     // cursors are small; a huge one is not shown
                     if w <= 512 && h <= 512 {
                         if !alpha {
@@ -1568,7 +1810,7 @@ impl State {
                         conn.set_cursor(window, Some((w, h, &pixels, hot(hx, w), hot(hy, h))));
                     }
                 }
-                self.frame_done(callbacks);
+                self.frame_done(frame.callbacks);
             }
         }
     }
@@ -1628,6 +1870,14 @@ impl State {
     }
 
     fn keyboard_focus(&mut self, window: u32, focused: bool) {
+        // the client draws its window as the active one, or not
+        if let Some(t) = self.toplevel_for_window(window) {
+            t.surface.with_pending_state(|s| match focused {
+                true => s.states.set(xdg_toplevel::State::Activated),
+                false => s.states.unset(xdg_toplevel::State::Activated),
+            });
+            t.surface.send_pending_configure();
+        }
         let surface = self.surface_for_window(window);
         let keyboard = self.keyboard.clone();
         let current = keyboard.current_focus();
@@ -1688,6 +1938,7 @@ impl State {
                     }
                 }
                 x::Event::Focus(win, focused) => self.keyboard_focus(win, focused),
+                x::Event::WmChanged => conn.forget_wm(),
                 x::Event::ResourcesChanged => {
                     if self.follow_dpi {
                         self.set_scale(scale::from_dpi(conn.xft_dpi().unwrap_or(96.0)));
@@ -1815,9 +2066,19 @@ impl State {
                     let before = scale::to_logical_size(t.x_size, scale);
                     let size = scale::to_logical_size((w, h), scale);
                     t.x_size = (w, h);
+                    t.resized = Some(Instant::now());
+                    t.unsettled = t.size != (w, h);
                     if size != before {
-                        t.surface.with_pending_state(|s| s.size = Some(size.into()));
-                        t.surface.send_pending_configure();
+                        let asked = t.asked_size((w, h), scale);
+                        t.surface
+                            .with_pending_state(|s| s.size = Some(asked.into()));
+                        let sent = t.surface.send_pending_configure().is_some();
+                        // (back to what it was last asked for, but it has
+                        // changed by itself since)
+                        if !sent && t.chose {
+                            t.surface.send_configure();
+                        }
+                        t.chose = false;
                     } else {
                         // the client has nothing to change: show its
                         // picture in the new size
@@ -2429,7 +2690,7 @@ impl State {
         let mut location = (rx as f64, ry as f64);
         if let Some((w, root)) = &ours {
             if let Some((lx, ly)) = conn.root_to_window(*w, rx, ry) {
-                let (lx, ly) = (lx / self.scale, ly / self.scale);
+                let (lx, ly) = frame::on_surface(root, (lx, ly), self.scale);
                 let (s, (ox, oy)) = surface_under(root, lx, ly);
                 focus = Some((s, (ox as f64, oy as f64).into()));
                 location = (lx, ly);
@@ -2934,7 +3195,14 @@ impl XdgShellHandler for State {
                 x_size: (0, 0),
                 pixels: Vec::new(),
                 pixmap: None,
+                pixmap_at: (0, 0),
                 x: None,
+                place: None,
+                look: Look::default(),
+                takes: None,
+                resized: None,
+                unsettled: false,
+                chose: false,
             },
         );
     }
@@ -3048,6 +3316,8 @@ impl XdgShellHandler for State {
                 pixels: Vec::new(),
                 x: None,
                 grabbed: false,
+                place: None,
+                takes: None,
             },
         );
     }
@@ -3339,6 +3609,8 @@ fn main() {
         compositor: CompositorState::new::<State>(&dh),
         shm: ShmState::new::<State>(&dh, vec![]),
         xdg: XdgShellState::new::<State>(&dh),
+        _xdg_decoration: XdgDecorationState::new::<State>(&dh),
+        kde_decoration: KdeDecorationState::new::<State>(&dh, KdeDecorationMode::Server),
         // only clients outside a sandbox may create security contexts
         security_context: SecurityContextState::new::<State, _>(&dh, |client| {
             client
@@ -3379,6 +3651,7 @@ fn main() {
         }
         // events x11rb read while waiting for a reply
         state.handle_x_events();
+        state.settle();
         state.update_lock();
         state.update_idle();
         state.update_im();

@@ -70,6 +70,17 @@ wx11 --sandbox-per-app --sandbox-grant clipboard.read
   `WM_NAME` (Latin-1), and the app id as `WM_CLASS`
 - the window manager resizing (a configure with the new size) and closing
   (`WM_DELETE_WINDOW` becomes `xdg_toplevel.close`)
+- applications that draw their own title bar and shadow: sizes count from
+  the window itself (`xdg_surface.set_window_geometry`), and the shadow is
+  told to window managers that know `_GTK_FRAME_EXTENTS`; for others it is
+  cut off. Clicks on it go to what is under it (the input regions are the
+  window's input shape)
+- who draws the title bar (`xdg-decoration` and KDE's
+  `server-decoration`): the window manager, unless the application asks for
+  its own (`_MOTIF_WM_HINTS`)
+- the smallest and largest size (`WM_NORMAL_HINTS`), and windows that keep
+  to sizes of their own, such as terminals: the X window follows once the
+  user is done resizing
 - what the application asks of the window manager: maximize, fullscreen
   and minimize (`_NET_WM_STATE`, `WM_CHANGE_STATE`), moving and resizing
   by its own title bar and edges (`_NET_WM_MOVERESIZE`), dialogs above
@@ -136,7 +147,8 @@ wx11 --sandbox-per-app --sandbox-grant clipboard.read
 - subsurfaces (video, embedded views, decorations): drawn into their
   toplevel's or popup's window at their places, in their stacking order,
   synchronized ones with their parent's commit and desynchronized ones on
-  their own; clipped to the parent's size. The pointer goes to the
+  their own; clipped to the parent's size, or to the window geometry if the
+  application sets one (a title bar may be beside the surface). The pointer goes to the
   subsurface under it (its input region respected)
 - drag and drop from X clients into Wayland clients (XDND 5): every
   window is an XDND target; the drag is shown to the Wayland client under

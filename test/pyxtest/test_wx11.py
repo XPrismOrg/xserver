@@ -32,10 +32,11 @@ pytestmark = pytest.mark.skipif(not BUILT, reason=f"wx11 not built ({TARGET})")
 
 X_GET_WINDOW_ATTRIBUTES, X_GET_GEOMETRY, X_QUERY_TREE = 3, 14, 15
 X_GET_PROPERTY, X_SEND_EVENT, X_CONFIGURE_WINDOW = 20, 25, 12
+X_CHANGE_PROPERTY = 18
 X_GET_IMAGE, X_GET_INPUT_FOCUS = 73, 43
 X_SET_INPUT_FOCUS = 42
 X_KILL_CLIENT = 113
-CLIENT_MESSAGE = 33
+CLIENT_MESSAGE, CONFIGURE_NOTIFY = 33, 22
 KEY_PRESS, KEY_RELEASE, BUTTON_PRESS, BUTTON_RELEASE, MOTION_NOTIFY = 2, 3, 4, 5, 6
 # X keycodes (evdev + 8) and the evdev codes Wayland clients get
 X_KEY_A, EV_KEY_A = 38, 30
@@ -64,8 +65,8 @@ def _children(conn):
 def _property(conn, win, atom, type_=0):
     r = _reply(conn, conn.send_request(struct.pack("<BBHIIIII", X_GET_PROPERTY, 0, 6, win, atom,
                                                    type_, 0, 1024)))
-    n = struct.unpack_from("<I", r.data, 16)[0]
-    return r.data[32:32 + n]
+    n = struct.unpack_from("<I", r.data, 16)[0]     # in units of the format
+    return r.data[32:32 + n * r.data[1] // 8]
 
 
 def _geometry(conn, win):
@@ -1851,6 +1852,154 @@ def test_a_window_is_moved_by_its_own_titlebar(xserver, client):
     # the window manager takes the release, so the client sees its end now
     c.wait_for("button 0x110 released")
     inp.fake(BUTTON_RELEASE, 1)
+
+
+def _resize(conn, win, w, h):
+    conn.send_request(struct.pack("<BxHIHxxII", X_CONFIGURE_WINDOW, 5, win,
+                                  CW_WIDTH | CW_HEIGHT, w, h))
+
+
+def _wait_geometry(conn, win, want, timeout=5.0):
+    end = time.monotonic() + timeout
+    while _geometry(conn, win) != want and time.monotonic() < end:
+        time.sleep(0.05)
+    assert _geometry(conn, win) == want
+
+
+def _numbers(conn, win, name, type_=0):
+    data = _property(conn, win, conn.intern_atom(name), type_)
+    return struct.unpack(f"<{len(data) // 4}I", data)
+
+
+class TestShadow:
+    """Clients that draw their own shadow: the window is the part of the
+    surface that set_window_geometry says"""
+
+    SHADOW = ("--alpha", "--shadow", "10,14,12,28", "--color", "ff00ff00")
+
+    def _knows_shadows(self, xserver):
+        """a window manager that knows _GTK_FRAME_EXTENTS"""
+        conn = RawX11Connection(xserver.display_num)
+        supported, atom = conn.intern_atom("_NET_SUPPORTED"), conn.intern_atom("ATOM")
+        conn.send_request(struct.pack("<BBHIIIBxxxII", X_CHANGE_PROPERTY, 0, 7, conn.root_window,
+                                      supported, atom, 32, 1,
+                                      conn.intern_atom("_GTK_FRAME_EXTENTS")))
+        conn.intern_atom("WM_NAME")     # a round trip
+        return conn
+
+    def test_is_cut_off_without_support(self, xserver, client):
+        _c, win = _shown(xserver, client, "no shadow", *self.SHADOW)
+        conn = RawX11Connection(xserver.display_num)
+        assert _geometry(conn, win) == (64, 48)
+        for x, y in [(0, 0), (63, 0), (0, 47), (63, 47)]:
+            _wait_pixel(conn, win, x, y, 0x00ff00)
+        assert _numbers(conn, win, "_GTK_FRAME_EXTENTS") == ()
+
+    def test_window_manager_hears_of_it(self, xserver, client):
+        conn = self._knows_shadows(xserver)
+        _c, win = _shown(xserver, client, "shadow", *self.SHADOW)
+        assert _geometry(conn, win) == (64 + 24, 48 + 40)
+        assert _numbers(conn, win, "_GTK_FRAME_EXTENTS") == (10, 14, 12, 28)
+        # its own shadow: its own title bar too
+        assert _numbers(conn, win, "_MOTIF_WM_HINTS")[:3] == (2, 0, 0)
+        _wait_pixel(conn, win, 10, 12, 0x00ff00)
+        _wait_pixel(conn, win, 9, 11, 0x000000)
+
+    @pytest.mark.parametrize("known, around", [(True, (24, 40)), (False, (0, 0))])
+    def test_resizing_asks_for_the_window_in_it(self, xserver, client, known, around):
+        """the client's sizes are without the shadow; the two must not
+        chase each other"""
+        conn = self._knows_shadows(xserver) if known else RawX11Connection(xserver.display_num)
+        c, win = _shown(xserver, client, "resized shadow", *self.SHADOW)
+        size = (200 + around[0], 150 + around[1])
+        _resize(conn, win, *size)
+        c.wait_for("configure 200 150")
+        c.wait_for("drawn 200 150")
+        assert not [line for line in c.heard(1.0) if line.startswith("configure")]
+        assert _geometry(conn, win) == size
+
+    def test_pointer_is_where_the_picture_is(self, xserver, client):
+        c, _win = _shown(xserver, client, "cut pointer", *self.SHADOW)
+        inp = Input(xserver)
+        inp.fake(MOTION_NOTIFY, x=5, y=6)
+        c.wait_for("pointer enter 15 18")   # the surface begins at -10,-12
+        inp.fake(MOTION_NOTIFY, x=7, y=8)
+        c.wait_for("motion 17 20")
+
+    def test_clicks_go_through_it(self, xserver, client):
+        self._knows_shadows(xserver)
+        c, _win = _shown(xserver, client, "click through", *self.SHADOW)
+        inp = Input(xserver)
+        inp.fake(MOTION_NOTIFY, x=12, y=14)
+        c.wait_for("pointer enter 12 14")
+        inp.fake(MOTION_NOTIFY, x=3, y=3)
+        c.wait_for("pointer leave")
+
+    @pytest.mark.parametrize("known, at", [(True, (20, 17)), (False, (10, 5))])
+    def test_menu_is_placed_from_the_window_in_it(self, xserver, client, known, at):
+        if known:
+            self._knows_shadows(xserver)
+        c, host = _shown(xserver, client, "shadow menu", *self.SHADOW, "--popup", "30x20+10+5")
+        c.wait_for("popup drawn")
+        conn = RawX11Connection(xserver.display_num)
+        popup = _popup_window(conn, host)
+        assert popup
+        assert _place(conn, popup) == (*at, 30, 20)
+
+
+@pytest.mark.parametrize("who, hints", [("client", (2, 0, 0)), ("server", ())])
+def test_who_draws_the_title_bar(xserver, client, who, hints):
+    c, win = _shown(xserver, client, f"title by {who}", "--decoration", who)
+    c.wait_for(f"decoration {who}")
+    conn = RawX11Connection(xserver.display_num)
+    assert _numbers(conn, win, "_MOTIF_WM_HINTS")[:3] == hints
+
+
+def test_limits_of_the_size_reach_the_window_manager(xserver, client):
+    _c, win = _shown(xserver, client, "limited", "--min", "50x40", "--max", "300x200")
+    conn = RawX11Connection(xserver.display_num)
+    hints = _numbers(conn, win, "WM_NORMAL_HINTS")
+    min_and_max = 1 << 4 | 1 << 5           # PMinSize, PMaxSize
+    assert hints[0] & min_and_max == min_and_max
+    assert hints[5:9] == (50, 40, 300, 200)
+
+
+def test_window_takes_the_size_the_client_keeps_to(xserver, client):
+    """a terminal has whole characters only: no strip is left beside it"""
+    c, win = _shown(xserver, client, "steps", "--step", "16")
+    conn = RawX11Connection(xserver.display_num)
+    _resize(conn, win, 125, 95)
+    c.wait_for("configure 125 95")
+    c.wait_for("drawn 112 80")
+    _wait_geometry(conn, win, (112, 80))
+    # and it is no dialogue of sizes without end
+    assert not [line for line in c.heard(1.0) if line.startswith("configure")]
+
+
+def test_pictures_of_older_sizes_do_not_undo_a_resize(xserver, client):
+    """while an edge is dragged, each picture is of a size from a moment
+    ago: the window keeps to what the window manager said last"""
+    c, win = _shown(xserver, client, "dragged edge")
+    conn = RawX11Connection(xserver.display_num)
+    _as_window_manager(conn)
+    sizes = [(100 + 7 * i, 90 + 5 * i) for i in range(60)]
+    for size in sizes:
+        _resize(conn, win, *size)
+    c.wait_for(f"drawn {sizes[-1][0]} {sizes[-1][1]}")
+    seen, end = [], time.monotonic() + 1.0
+    while time.monotonic() < end:
+        r = conn.recv_response(timeout=0.2)
+        if r is not None and r.response_type & 0x7F == CONFIGURE_NOTIFY:
+            seen.append(struct.unpack_from("<HH", r.data, 20))
+    assert seen == sizes, "the window went back to an older size"
+
+
+def test_the_focused_window_is_active(xserver, client):
+    c, win = _shown(xserver, client, "active")
+    assert "activated" not in c.heard()
+    inp = Input(xserver)
+    inp.focus(win)
+    c.wait_for("activated")
 
 
 def test_client_cursor_is_shown(xserver, client):
