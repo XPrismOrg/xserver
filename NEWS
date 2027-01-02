@@ -3,6 +3,7 @@
 wx11: windows of applications that draw their own shadow or title bar have the size of their frame, and their menus the right place; resizing them no longer goes on without end
 wx11: one title bar, not two (xdg-decoration, server-decoration); the smallest and largest size reach the window manager; the focused window is drawn as the active one
 wx11: the socket is called wx11-N, not wayland-N: programs that try wayland-0 by themselves stay on X11, and tools no longer report a Wayland session. Give WAYLAND_DISPLAY=wx11-N to what needs Wayland
+wx11: a Wayland client that had the focus and made a protocol error is told that its connection has ended; since 26.12.2027 it could wait forever
 
 ### xprism-xserver 26.12.2027
 

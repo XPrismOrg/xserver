@@ -2571,6 +2571,41 @@ class RawWayland:
         return struct.unpack_from("=II", body) if (obj, opcode) == (1, 0) else None
 
 
+def test_a_focused_client_with_an_error_is_hung_up_on(xserver, wx11):
+    """After a protocol error comes the end of the connection, also for the
+    client with the focus, which WX11 still remembers. Left open, a client
+    that waits for an answer would wait forever."""
+    raw = RawWayland(wx11)
+    compositor, wm, shm = raw.bind("wl_compositor"), raw.bind("xdg_wm_base"), raw.bind("wl_shm")
+    surface, xdg, top = raw.new(), raw.new(), raw.new()
+    raw.send(compositor, 0, surface)
+    raw.send(wm, 2, xdg, surface)
+    raw.send(xdg, 1, top)
+    raw.send(top, 2, "focused")
+    raw.send(surface, 6)
+    for obj, opcode, body in raw.sync():
+        if (obj, opcode) == (xdg, 0):
+            raw.send(xdg, 4, struct.unpack("=I", body)[0])          # ack_configure
+    pool, buffer = raw.new(), raw.new()
+    with tempfile.TemporaryFile() as f:
+        f.truncate(50 * 50 * 4)
+        raw.send(shm, 0, pool, 50 * 50 * 4, fds=[f.fileno()])
+    raw.send(pool, 0, buffer, 0, 50, 50, 50 * 4, 1)
+    raw.send(surface, 1, buffer, 0, 0)
+    raw.send(surface, 6)
+    assert raw.error() is None
+    conn = RawX11Connection(xserver.display_num)
+    win = _window_named(conn, "focused")
+    assert win
+    Input(xserver).focus(win)
+    time.sleep(0.3)
+    assert raw.error() is None
+    raw.send(surface, 99)                                           # no such request
+    with contextlib.suppress(ConnectionResetError):
+        while raw.sock.recv(65536):                                 # a timeout fails the test
+            pass
+
+
 def _dumb_buffer(w, h):
     """a DRM dumb buffer of CARD: its dma-buf and stride"""
     card = os.open(CARD, os.O_RDWR | os.O_CLOEXEC)

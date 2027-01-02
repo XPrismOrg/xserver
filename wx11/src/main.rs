@@ -33,7 +33,7 @@ use std::collections::HashMap;
 use std::net::Shutdown;
 use std::os::fd::AsFd as _;
 use std::os::unix::net::UnixStream;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use smithay::backend::allocator::dmabuf::Dmabuf;
@@ -385,15 +385,15 @@ struct ClientState {
     compositor: CompositorClientState,
     /// set for clients that came through a security context (a sandbox)
     sandbox: Option<SecurityContext>,
-    /// its connection, to end it from our side
-    stream: Option<UnixStream>,
+    /// a copy of its connection, to end it from our side
+    stream: Mutex<Option<UnixStream>>,
 }
 
 impl ClientState {
     fn new(stream: &UnixStream, sandbox: Option<SecurityContext>) -> std::io::Result<Self> {
         Ok(ClientState {
             sandbox,
-            stream: Some(stream.try_clone()?),
+            stream: Mutex::new(Some(stream.try_clone()?)),
             ..Default::default()
         })
     }
@@ -402,7 +402,12 @@ impl ClientState {
     /// it reads next. Its own kill_client() waits for a request of another
     /// client.
     fn hang_up(&self) {
-        if let Some(stream) = &self.stream {
+        let stream = self
+            .stream
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(stream) = stream {
             // it fails only if the client is gone already
             let _ = stream.shutdown(Shutdown::Both);
         }
@@ -418,7 +423,13 @@ fn key(conn: &Rc<XSide>) -> ConnKey {
 
 impl ClientData for ClientState {
     fn initialized(&self, _client_id: ClientId) {}
-    fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
+
+    /// The library has closed its end, after a protocol error for one. This
+    /// state can outlive the client, and with our copy of the socket open the
+    /// client would wait for an answer forever.
+    fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {
+        self.hang_up();
+    }
 }
 
 impl CompositorHandler for State {
